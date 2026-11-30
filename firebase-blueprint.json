@@ -1,0 +1,517 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private companion configuration and onboarding profile for an authenticated Moonlit user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userName": {
+          "type": "string",
+          "description": "Preferred name or nickname the companion calls the user.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "companionName": {
+          "type": "string",
+          "description": "Chosen name for the AI companion.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "companionGender": {
+          "type": "string",
+          "description": "Voice and persona gender for the AI companion (girl or boy for two-way communication practice).",
+          "enum": ["female", "male"]
+        },
+        "relationshipMode": {
+          "type": "string",
+          "description": "Active relationship dynamic controlling tone and ambient mood lighting.",
+          "enum": ["stranger", "close_friend", "crush", "girlfriend"]
+        },
+        "personalityFlavor": {
+          "type": "string",
+          "description": "Conversational personality style.",
+          "enum": ["warm_listener", "playful_witty", "calm_soft"]
+        },
+        "avatarId": {
+          "type": "string",
+          "description": "Selected companion portrait identifier.",
+          "enum": [
+            "cafe_warmth",
+            "twilight_rain",
+            "golden_hour",
+            "velvet_evening",
+            "midnight_lofi"
+          ]
+        },
+        "chatLanguage": {
+          "type": "string",
+          "description": "Preferred conversation language or romanized style (Tenglish, Auto-match, English, Hinglish, Tanglish).",
+          "enum": ["auto", "tenglish", "english", "hinglish", "tanglish"]
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the user has completed the 3-step onboarding flow."
+        },
+        "conversationTurns": {
+          "type": "number",
+          "description": "Number of user messages sent in the active thread for organic warming progression."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "userName",
+        "companionName",
+        "relationshipMode",
+        "personalityFlavor",
+        "avatarId",
+        "onboardingCompleted",
+        "conversationTurns",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual chat bubble in the user's private conversation history.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sender": {
+          "type": "string",
+          "description": "Whether the message was sent by the user or companion.",
+          "enum": ["user", "companion"]
+        },
+        "text": {
+          "type": "string",
+          "description": "Message bubble text content.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "read": {
+          "type": "boolean",
+          "description": "Whether the bubble has been read."
+        },
+        "modeAtTime": {
+          "type": "string",
+          "description": "Relationship mode active when this message was sent.",
+          "enum": ["stranger", "close_friend", "crush", "girlfriend"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "sender",
+        "text",
+        "read",
+        "modeAtTime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserMemory": {
+      "title": "UserMemory",
+      "description": "Saved personal detail that the companion remembers across conversations.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "content": {
+          "type": "string",
+          "description": "Concise saved memory about the user.",
+          "minLength": 1,
+          "maxLength": 280
+        },
+        "category": {
+          "type": "string",
+          "description": "Semantic category of the memory.",
+          "enum": ["interest", "life_event", "goal", "preference", "mood"]
+        },
+        "source": {
+          "type": "string",
+          "description": "Whether the memory was automatically extracted or manually entered.",
+          "enum": ["auto", "manual"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the memory was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the memory was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "content",
+        "category",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectRoom": {
+      "title": "DirectRoom",
+      "description": "Real-time two-way private chat room between authenticated users connected via invite code.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Unique shareable invite code identifier for the room.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "roomName": {
+          "type": "string",
+          "description": "Friendly display name for the conversation.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the room creator.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Bounded list (max 10) of participant UIDs in this room."
+        },
+        "participantNames": {
+          "type": "object",
+          "description": "Map of participant UID to display nickname."
+        },
+        "isJoinable": {
+          "type": "boolean",
+          "description": "Whether new participants with the invite code can join."
+        },
+        "lastMessageText": {
+          "type": "string",
+          "description": "Preview of the most recent message in the room.",
+          "maxLength": 200
+        },
+        "lastMessageSenderId": {
+          "type": "string",
+          "description": "UID of the sender of the most recent message.",
+          "maxLength": 128
+        },
+        "lastMessageAtMs": {
+          "type": "number",
+          "description": "Client-sortable epoch milliseconds of the last activity."
+        },
+        "typingUserId": {
+          "type": "string",
+          "description": "UID of a participant currently typing, or empty string.",
+          "maxLength": 128
+        },
+        "typingUpdatedAtMs": {
+          "type": "number",
+          "description": "Epoch milliseconds when typing state was last updated."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the room was last updated."
+        }
+      },
+      "required": [
+        "roomId",
+        "roomName",
+        "createdBy",
+        "participantIds",
+        "participantNames",
+        "isJoinable",
+        "lastMessageText",
+        "lastMessageSenderId",
+        "lastMessageAtMs",
+        "typingUserId",
+        "typingUpdatedAtMs",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "Real-time message sent between people inside a DirectRoom.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent DirectRoom ID.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the message sender.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display nickname of the message sender.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "text": {
+          "type": "string",
+          "description": "Text content of the message.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "readBy": {
+          "type": "array",
+          "description": "Bounded list (max 10) of participant UIDs who have read this message."
+        },
+        "reaction": {
+          "type": "string",
+          "description": "Optional single quick emoji reaction.",
+          "maxLength": 8
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was last updated."
+        }
+      },
+      "required": [
+        "roomId",
+        "senderId",
+        "senderName",
+        "text",
+        "readBy",
+        "reaction",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectCall": {
+      "title": "DirectCall",
+      "description": "WebRTC signaling session for two-way live audio and video calls between people inside a DirectRoom.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent DirectRoom ID.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "callId": {
+          "type": "string",
+          "description": "Unique identifier for this call session.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the participant who initiated the call.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "callerName": {
+          "type": "string",
+          "description": "Display name of the caller.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "calleeId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the participant who answered, or empty string.",
+          "maxLength": 128
+        },
+        "calleeName": {
+          "type": "string",
+          "description": "Display name of the participant who answered, or empty string.",
+          "maxLength": 40
+        },
+        "callType": {
+          "type": "string",
+          "description": "Whether this is an audio-only or video call.",
+          "enum": ["audio", "video"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Lifecycle state of the P2P WebRTC call.",
+          "enum": ["ringing", "connected", "declined", "ended"]
+        },
+        "offerSdp": {
+          "type": "string",
+          "description": "WebRTC SDP offer string.",
+          "minLength": 1,
+          "maxLength": 32000
+        },
+        "answerSdp": {
+          "type": "string",
+          "description": "WebRTC SDP answer string once accepted.",
+          "maxLength": 32000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the call started."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the call state last changed."
+        }
+      },
+      "required": [
+        "roomId",
+        "callId",
+        "callerId",
+        "callerName",
+        "calleeId",
+        "calleeName",
+        "callType",
+        "status",
+        "offerSdp",
+        "answerSdp",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DirectCallCandidate": {
+      "title": "DirectCallCandidate",
+      "description": "WebRTC ICE candidate exchanged between call participants inside a DirectCall.",
+      "type": "object",
+      "properties": {
+        "roomId": {
+          "type": "string",
+          "description": "Parent DirectRoom ID.",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "callId": {
+          "type": "string",
+          "description": "Parent DirectCall ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the peer sending this ICE candidate.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "candidate": {
+          "type": "string",
+          "description": "Serialized RTCIceCandidate.candidate string.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "sdpMid": {
+          "type": "string",
+          "description": "SDP media stream identifier.",
+          "maxLength": 64
+        },
+        "sdpMLineIndex": {
+          "type": "number",
+          "description": "SDP m-line index."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when candidate was recorded."
+        }
+      },
+      "required": [
+        "roomId",
+        "callId",
+        "senderId",
+        "candidate",
+        "sdpMid",
+        "sdpMLineIndex",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private companion profile and settings for the authenticated user (also readable by the verified app owner for member analytics)."
+    },
+    "/users/{userId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Private chronological message bubbles belonging to the user."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/UserMemory" },
+      "description": "Private extracted and user-edited memories remembered by the companion."
+    },
+    "/directRooms/{roomId}": {
+      "schema": { "$ref": "#/entities/DirectRoom" },
+      "description": "Private real-time two-way messaging rooms between people."
+    },
+    "/directRooms/{roomId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "Real-time messages exchanged inside a DirectRoom."
+    },
+    "/directRooms/{roomId}/calls/{callId}": {
+      "schema": { "$ref": "#/entities/DirectCall" },
+      "description": "Real-time WebRTC audio and video call sessions inside a DirectRoom."
+    },
+    "/directRooms/{roomId}/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/DirectCallCandidate" },
+      "description": "WebRTC ICE candidates for peer-to-peer connection establishment."
+    }
+  }
+}

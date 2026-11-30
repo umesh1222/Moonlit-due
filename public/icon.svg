@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <radialGradient id="bgGlow" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#2B1E38" />
+      <stop offset="55%" stop-color="#171221" />
+      <stop offset="100%" stop-color="#0E0C12" />
+    </radialGradient>
+    <linearGradient id="moonGrad" x1="160" y1="120" x2="365" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F8DCE4" />
+      <stop offset="50%" stop-color="#E29BAE" />
+      <stop offset="100%" stop-color="#B079B8" />
+    </linearGradient>
+    <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#D46A7E" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#D46A7E" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGlow)" />
+  <circle cx="256" cy="256" r="190" fill="url(#halo)" />
+  <path
+    d="M318 336C250.6 336 196 281.4 196 214C196 177.2 212.3 144.2 238.1 121.8C178.4 128.4 132 179 132 240.5C132 306.5 185.5 360 251.5 360C302.3 360 345.7 328.3 363 283.6C349.7 314.8 335.5 336 318 336Z"
+    fill="url(#moonGrad)"
+  />
+  <circle cx="338" cy="176" r="10" fill="#F8DCE4" fill-opacity="0.92" />
+  <circle cx="364" cy="212" r="5" fill="#E29BAE" fill-opacity="0.7" />
+</svg>

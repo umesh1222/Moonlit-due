@@ -1,0 +1,744 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 24 && code.matches('^[A-Z0-9]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped verified app owner check (email_verified strictly required)
+    function isAdminEmail() {
+      return isVerified() && request.auth.token.email == 'reddyumesh341@gmail.com';
+    }
+
+    function isValidRelationshipMode(mode) {
+      return mode is string && mode in ['stranger', 'close_friend', 'crush', 'girlfriend'];
+    }
+
+    function isValidPersonalityFlavor(flavor) {
+      return flavor is string && flavor in ['warm_listener', 'playful_witty', 'calm_soft'];
+    }
+
+    function isValidAvatarId(avatarId) {
+      return avatarId is string && avatarId in [
+        'cafe_warmth',
+        'twilight_rain',
+        'golden_hour',
+        'velvet_evening',
+        'midnight_lofi'
+      ];
+    }
+
+    function isValidMemoryCategory(category) {
+      return category is string && category in ['interest', 'life_event', 'goal', 'preference', 'mood'];
+    }
+
+    function isValidMemorySource(source) {
+      return source is string && source in ['auto', 'manual'];
+    }
+
+    function isValidChatLanguage(lang) {
+      return lang is string && lang in ['auto', 'tenglish', 'english', 'hinglish', 'tanglish'];
+    }
+
+    function isValidCompanionGender(gender) {
+      return gender is string && gender in ['female', 'male'];
+    }
+
+    function isValidCallType(callType) {
+      return callType is string && callType in ['audio', 'video'];
+    }
+
+    function isValidCallStatus(status) {
+      return status is string && status in ['ringing', 'connected', 'declined', 'ended'];
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'userId',
+        'userName',
+        'companionName',
+        'relationshipMode',
+        'personalityFlavor',
+        'avatarId',
+        'onboardingCompleted',
+        'conversationTurns',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId',
+        'userName',
+        'companionName',
+        'companionGender',
+        'relationshipMode',
+        'personalityFlavor',
+        'avatarId',
+        'chatLanguage',
+        'onboardingCompleted',
+        'conversationTurns',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.userName is string && data.userName.size() >= 1 && data.userName.size() <= 40
+      && data.companionName is string && data.companionName.size() >= 1 && data.companionName.size() <= 40
+      && (!('companionGender' in data) || isValidCompanionGender(data.companionGender))
+      && isValidRelationshipMode(data.relationshipMode)
+      && isValidPersonalityFlavor(data.personalityFlavor)
+      && isValidAvatarId(data.avatarId)
+      && (!('chatLanguage' in data) || isValidChatLanguage(data.chatLanguage))
+      && data.onboardingCompleted is bool
+      && data.conversationTurns is int && data.conversationTurns >= 0 && data.conversationTurns <= 100000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+        'userId',
+        'sender',
+        'text',
+        'read',
+        'modeAtTime',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId',
+        'sender',
+        'text',
+        'read',
+        'modeAtTime',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.sender is string && data.sender in ['user', 'companion']
+      && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+      && data.read is bool
+      && isValidRelationshipMode(data.modeAtTime)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUserMemory(data) {
+      return data.keys().hasAll([
+        'userId',
+        'content',
+        'category',
+        'source',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId',
+        'content',
+        'category',
+        'source',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.userId)
+      && data.userId == request.auth.uid
+      && data.content is string && data.content.size() >= 1 && data.content.size() <= 280
+      && isValidMemoryCategory(data.category)
+      && isValidMemorySource(data.source)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectRoom(data) {
+      return data.keys().hasAll([
+        'roomId',
+        'roomName',
+        'createdBy',
+        'participantIds',
+        'participantNames',
+        'isJoinable',
+        'lastMessageText',
+        'lastMessageSenderId',
+        'lastMessageAtMs',
+        'typingUserId',
+        'typingUpdatedAtMs',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'roomId',
+        'roomName',
+        'createdBy',
+        'participantIds',
+        'participantNames',
+        'isJoinable',
+        'lastMessageText',
+        'lastMessageSenderId',
+        'lastMessageAtMs',
+        'typingUserId',
+        'typingUpdatedAtMs',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidRoomCode(data.roomId)
+      && data.roomName is string && data.roomName.size() >= 1 && data.roomName.size() <= 60
+      && isValidId(data.createdBy)
+      && data.participantIds is list
+      && data.participantIds.size() >= 1
+      && data.participantIds.size() <= 10
+      && data.participantIds[0] is string
+      && data.participantIds[0].size() >= 1
+      && data.participantIds[0].size() <= 128
+      && data.participantNames is map
+      && data.participantNames.size() >= 1
+      && data.participantNames.size() <= 10
+      && data.isJoinable is bool
+      && data.lastMessageText is string && data.lastMessageText.size() <= 200
+      && data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128
+      && data.lastMessageAtMs is int && data.lastMessageAtMs >= 0
+      && data.typingUserId is string && data.typingUserId.size() <= 128
+      && data.typingUpdatedAtMs is int && data.typingUpdatedAtMs >= 0
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll([
+        'roomId',
+        'senderId',
+        'senderName',
+        'text',
+        'readBy',
+        'reaction',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'roomId',
+        'senderId',
+        'senderName',
+        'text',
+        'readBy',
+        'reaction',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidRoomCode(data.roomId)
+      && isValidId(data.senderId)
+      && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 40
+      && data.text is string && data.text.size() >= 1 && data.text.size() <= 2000
+      && data.readBy is list
+      && data.readBy.size() >= 1
+      && data.readBy.size() <= 10
+      && data.readBy[0] is string
+      && data.readBy[0].size() >= 1
+      && data.readBy[0].size() <= 128
+      && data.reaction is string && data.reaction.size() <= 8
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectCall(data) {
+      return data.keys().hasAll([
+        'roomId',
+        'callId',
+        'callerId',
+        'callerName',
+        'calleeId',
+        'calleeName',
+        'callType',
+        'status',
+        'offerSdp',
+        'answerSdp',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'roomId',
+        'callId',
+        'callerId',
+        'callerName',
+        'calleeId',
+        'calleeName',
+        'callType',
+        'status',
+        'offerSdp',
+        'answerSdp',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidRoomCode(data.roomId)
+      && isValidId(data.callId)
+      && isValidId(data.callerId)
+      && data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 40
+      && data.calleeId is string && data.calleeId.size() <= 128
+      && data.calleeName is string && data.calleeName.size() <= 40
+      && isValidCallType(data.callType)
+      && isValidCallStatus(data.status)
+      && data.offerSdp is string && data.offerSdp.size() >= 1 && data.offerSdp.size() <= 32000
+      && data.answerSdp is string && data.answerSdp.size() <= 32000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectCallCandidate(data) {
+      return data.keys().hasAll([
+        'roomId',
+        'callId',
+        'senderId',
+        'candidate',
+        'sdpMid',
+        'sdpMLineIndex',
+        'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'roomId',
+        'callId',
+        'senderId',
+        'candidate',
+        'sdpMid',
+        'sdpMLineIndex',
+        'createdAt'
+      ])
+      && isValidRoomCode(data.roomId)
+      && isValidId(data.callId)
+      && isValidId(data.senderId)
+      && data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2000
+      && data.sdpMid is string && data.sdpMid.size() <= 64
+      && data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32
+      && data.createdAt is timestamp;
+    }
+
+    function isRoomParticipant(roomId) {
+      return exists(/databases/$(database)/documents/directRooms/$(roomId))
+        && request.auth.uid in get(/databases/$(database)/documents/directRooms/$(roomId)).data.participantIds;
+    }
+
+    // User profile & private subcollections
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdminEmail());
+      allow list: if isAdminEmail();
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: Update persona, names, gender, mode, language, or onboarding state
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'userName',
+            'companionName',
+            'companionGender',
+            'relationshipMode',
+            'personalityFlavor',
+            'avatarId',
+            'chatLanguage',
+            'onboardingCompleted',
+            'updatedAt'
+          ]) ||
+          // Action: Increment or reset conversation turns
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'conversationTurns',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isSignedIn() && isVerified() && isValidId(userId) && isOwner(userId);
+
+      // Private AI companion messages (owner-only, never exposed even to admin)
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId)
+          && isValidChatMessage(incoming())
+          && incoming().userId == userId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId)
+          && isValidChatMessage(incoming())
+          && incoming().userId == existing().userId
+          && incoming().sender == existing().sender
+          && incoming().text == existing().text
+          && incoming().modeAtTime == existing().modeAtTime
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(messageId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+
+      // Private saved memories (owner-only)
+      match /memories/{memoryId} {
+        allow get: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow list: if isSignedIn()
+          && isOwner(userId)
+          && resource.data.userId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && isValidUserMemory(incoming())
+          && incoming().userId == userId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && isValidUserMemory(incoming())
+          && incoming().userId == existing().userId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'content',
+            'category',
+            'source',
+            'updatedAt'
+          ])
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && existing().userId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+
+    // Real-time two-way messaging & calling rooms between people
+    match /directRooms/{roomId} {
+      allow get: if isSignedIn()
+        && isValidRoomCode(roomId)
+        && (
+          request.auth.uid in existing().participantIds ||
+          isAdminEmail() ||
+          (existing().isJoinable == true && existing().participantIds.size() < 10)
+        );
+
+      allow list: if isSignedIn()
+        && (request.auth.uid in resource.data.participantIds || isAdminEmail());
+
+      allow create: if isSignedIn()
+        && isVerified()
+        && isValidRoomCode(roomId)
+        && isValidDirectRoom(incoming())
+        && incoming().roomId == roomId
+        && incoming().createdBy == request.auth.uid
+        && incoming().participantIds.size() == 1
+        && incoming().participantIds[0] == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerified()
+        && isValidRoomCode(roomId)
+        && isValidDirectRoom(incoming())
+        && incoming().roomId == existing().roomId
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Join a joinable room with its invite code
+          (
+            existing().isJoinable == true
+            && !(request.auth.uid in existing().participantIds)
+            && existing().participantIds.size() < 10
+            && incoming().participantIds.size() == existing().participantIds.size() + 1
+            && incoming().participantIds.hasAll(existing().participantIds)
+            && request.auth.uid in incoming().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'participantIds',
+              'participantNames',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 2: Active participant updates chat activity, typing state, or room settings
+          (
+            request.auth.uid in existing().participantIds
+            && incoming().participantIds == existing().participantIds
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'lastMessageText',
+              'lastMessageSenderId',
+              'lastMessageAtMs',
+              'typingUserId',
+              'typingUpdatedAtMs',
+              'participantNames',
+              'isJoinable',
+              'roomName',
+              'updatedAt'
+            ])
+          ) ||
+          // Action 3: Participant leaves room cleanly
+          (
+            request.auth.uid in existing().participantIds
+            && !(request.auth.uid in incoming().participantIds)
+            && existing().participantIds.size() > 1
+            && incoming().participantIds.size() == existing().participantIds.size() - 1
+            && existing().participantIds.hasAll(incoming().participantIds)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'participantIds',
+              'participantNames',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isSignedIn()
+        && isVerified()
+        && isValidRoomCode(roomId)
+        && request.auth.uid in existing().participantIds
+        && (existing().createdBy == request.auth.uid || existing().participantIds.size() == 1);
+
+      // Messages inside a direct room
+      match /messages/{messageId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isRoomParticipant(roomId);
+
+        allow list: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && resource.data.roomId == roomId
+          && isRoomParticipant(roomId);
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming())
+          && incoming().roomId == roomId
+          && incoming().senderId == request.auth.uid
+          && incoming().readBy.size() == 1
+          && incoming().readBy[0] == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isRoomParticipant(roomId);
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && isValidDirectMessage(incoming())
+          && incoming().roomId == existing().roomId
+          && incoming().senderId == existing().senderId
+          && incoming().senderName == existing().senderName
+          && incoming().text == existing().text
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'readBy',
+            'reaction',
+            'updatedAt'
+          ])
+          && isRoomParticipant(roomId);
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidRoomCode(roomId)
+          && isValidId(messageId)
+          && existing().senderId == request.auth.uid
+          && isRoomParticipant(roomId);
+      }
+
+      // WebRTC audio/video call signaling sessions inside a direct room
+      match /calls/{callId} {
+        allow get: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && isValidId(callId)
+          && isRoomParticipant(roomId);
+
+        allow list: if isSignedIn()
+          && isValidRoomCode(roomId)
+          && resource.data.roomId == roomId
+          && isRoomParticipant(roomId);
+
+        allow create: if isSignedIn()
+          && isVerified()
+          && isValidRoomCode(roomId)
+          && isValidId(callId)
+          && isValidDirectCall(incoming())
+          && incoming().roomId == roomId
+          && incoming().callId == callId
+          && incoming().callerId == request.auth.uid
+          && incoming().status == 'ringing'
+          && incoming().answerSdp == ''
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isRoomParticipant(roomId);
+
+        allow update: if isSignedIn()
+          && isVerified()
+          && isValidRoomCode(roomId)
+          && isValidId(callId)
+          && isValidDirectCall(incoming())
+          && incoming().roomId == existing().roomId
+          && incoming().callId == existing().callId
+          && incoming().callerId == existing().callerId
+          && incoming().callerName == existing().callerName
+          && incoming().callType == existing().callType
+          && incoming().offerSdp == existing().offerSdp
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          // Terminal state locking: once ended or declined, call cannot be reopened
+          && existing().status in ['ringing', 'connected']
+          && (
+            // Action 1: Callee answers ringing call with SDP answer
+            (
+              existing().status == 'ringing'
+              && incoming().status == 'connected'
+              && incoming().calleeId == request.auth.uid
+              && incoming().answerSdp.size() >= 1
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'calleeId',
+                'calleeName',
+                'answerSdp',
+                'updatedAt'
+              ])
+            ) ||
+            // Action 2: Callee declines ringing call
+            (
+              existing().status == 'ringing'
+              && incoming().status == 'declined'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'updatedAt'
+              ])
+            ) ||
+            // Action 3: Either participant ends a ringing or connected call
+            (
+              incoming().status == 'ended'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status',
+                'updatedAt'
+              ])
+            )
+          )
+          && isRoomParticipant(roomId);
+
+        allow delete: if isSignedIn()
+          && isVerified()
+          && isValidRoomCode(roomId)
+          && isValidId(callId)
+          && existing().callerId == request.auth.uid
+          && isRoomParticipant(roomId);
+
+        // WebRTC ICE candidates for this call
+        match /candidates/{candidateId} {
+          allow get: if isSignedIn()
+            && isValidRoomCode(roomId)
+            && isValidId(callId)
+            && isValidId(candidateId)
+            && isRoomParticipant(roomId);
+
+          allow list: if isSignedIn()
+            && isValidRoomCode(roomId)
+            && isValidId(callId)
+            && resource.data.roomId == roomId
+            && resource.data.callId == callId
+            && isRoomParticipant(roomId);
+
+          allow create: if isSignedIn()
+            && isVerified()
+            && isValidRoomCode(roomId)
+            && isValidId(callId)
+            && isValidId(candidateId)
+            && isValidDirectCallCandidate(incoming())
+            && incoming().roomId == roomId
+            && incoming().callId == callId
+            && incoming().senderId == request.auth.uid
+            && incoming().createdAt == request.time
+            && isRoomParticipant(roomId)
+            && exists(/databases/$(database)/documents/directRooms/$(roomId)/calls/$(callId));
+
+          allow update: if false;
+          allow delete: if false;
+        }
+      }
+    }
+  }
+}

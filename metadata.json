@@ -1,0 +1,6 @@
+{
+  "name": "Moonlit",
+  "description": "A private, warm late-night AI companion space with real-time voice/video calls and two-way direct messaging to build social confidence.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
