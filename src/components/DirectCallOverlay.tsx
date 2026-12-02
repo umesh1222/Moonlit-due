@@ -69,7 +69,9 @@ export function DirectCallOverlay({
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const candidatesUnsubRef = useRef<(() => void) | null>(null);
   const appliedCandidateIdsRef = useRef<Set<string>>(new Set());
+  const pendingCandidatesRef = useRef<Array<{ id: string; init: RTCIceCandidateInit }>>([]);
   const remoteAnswerAppliedRef = useRef<boolean>(false);
+  const hasObservedCallDocRef = useRef<boolean>(false);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeCallIdRef = useRef<string | null>(null);
 
@@ -109,7 +111,9 @@ export function DirectCallOverlay({
     }
     remoteStreamRef.current = null;
     appliedCandidateIdsRef.current.clear();
+    pendingCandidatesRef.current = [];
     remoteAnswerAppliedRef.current = false;
+    hasObservedCallDocRef.current = false;
     activeCallIdRef.current = null;
     setInCallSessionId(null);
     setHasRemoteVideo(false);
@@ -144,22 +148,67 @@ export function DirectCallOverlay({
     attachStreamsToMediaElements();
   }, [inCallSessionId, cameraOn, hasRemoteVideo, attachStreamsToMediaElements]);
 
+  const flushPendingCandidates = useCallback(async (pc: RTCPeerConnection) => {
+    if (!pc.remoteDescription) return;
+    const queued = [...pendingCandidatesRef.current];
+    pendingCandidatesRef.current = [];
+    for (const item of queued) {
+      if (appliedCandidateIdsRef.current.has(item.id)) continue;
+      appliedCandidateIdsRef.current.add(item.id);
+      try {
+        await pc.addIceCandidate(new RTCIceCandidate(item.init));
+      } catch {
+        // Ignore stale or duplicate candidate
+      }
+    }
+  }, []);
+
   const setupPeerConnection = useCallback(
-    async (callId: string, callType: CallType): Promise<RTCPeerConnection> => {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video:
-          callType === 'video'
-            ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-            : false,
-      });
+    async (callId: string, callType: CallType): Promise<{ pc: RTCPeerConnection; effectiveCallType: CallType }> => {
+      if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+        throw new Error('Your browser does not support voice/video calls here. Open in Chrome or Safari over HTTPS.');
+      }
+
+      let stream: MediaStream;
+      let effectiveCallType: CallType = callType;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video:
+            callType === 'video'
+              ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+              : false,
+        });
+      } catch (mediaErr) {
+        if (
+          callType === 'video' &&
+          mediaErr instanceof DOMException &&
+          (mediaErr.name === 'NotFoundError' ||
+            mediaErr.name === 'OverconstrainedError' ||
+            mediaErr.name === 'NotReadableError')
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+          effectiveCallType = 'audio';
+          setActiveCallType('audio');
+          setCallError('No camera available — switched to a voice call.');
+        } else {
+          throw mediaErr;
+        }
+      }
 
       localStreamRef.current = stream;
-      setCameraOn(callType === 'video');
+      setCameraOn(effectiveCallType === 'video');
       setIsMuted(false);
 
       const pc = new RTCPeerConnection(WEBRTC_ICE_CONFIG);
@@ -173,12 +222,22 @@ export function DirectCallOverlay({
       });
 
       pc.ontrack = (event) => {
-        event.streams[0]?.getTracks().forEach((track) => {
-          remoteStream.addTrack(track);
+        const incomingTracks =
+          event.streams && event.streams[0]
+            ? event.streams[0].getTracks()
+            : event.track
+              ? [event.track]
+              : [];
+
+        for (const track of incomingTracks) {
+          const alreadyHas = remoteStream.getTracks().some((t) => t.id === track.id);
+          if (!alreadyHas) {
+            remoteStream.addTrack(track);
+          }
           if (track.kind === 'video') {
             setHasRemoteVideo(true);
           }
-        });
+        }
         attachStreamsToMediaElements();
       };
 
@@ -197,40 +256,46 @@ export function DirectCallOverlay({
         const state = pc.connectionState;
         if (state === 'connected') {
           setCallStateLabel('Connected');
+          attachStreamsToMediaElements();
           if (!timerRef.current) {
             timerRef.current = setInterval(() => {
               setElapsedSeconds((s) => s + 1);
             }, 1000);
           }
+        } else if (state === 'connecting') {
+          setCallStateLabel('Connecting audio...');
         } else if (state === 'disconnected' || state === 'failed') {
           setCallStateLabel('Reconnecting...');
         }
       };
 
-      // Listen for remote peer's ICE candidates
+      // Listen for remote peer's ICE candidates and queue them safely until remoteDescription is set
       candidatesUnsubRef.current = subscribeDirectCallCandidates(
         room.roomId,
         callId,
         (candidates) => {
           for (const item of candidates) {
             if (item.senderId === uid || appliedCandidateIdsRef.current.has(item.id)) continue;
-            if (!pc.remoteDescription) continue;
+            const candidateInit: RTCIceCandidateInit = {
+              candidate: item.candidate,
+              sdpMid: item.sdpMid || null,
+              sdpMLineIndex: item.sdpMLineIndex,
+            };
+            if (!pc.remoteDescription) {
+              const alreadyQueued = pendingCandidatesRef.current.some((p) => p.id === item.id);
+              if (!alreadyQueued) {
+                pendingCandidatesRef.current.push({ id: item.id, init: candidateInit });
+              }
+              continue;
+            }
             appliedCandidateIdsRef.current.add(item.id);
-            void pc
-              .addIceCandidate(
-                new RTCIceCandidate({
-                  candidate: item.candidate,
-                  sdpMid: item.sdpMid || null,
-                  sdpMLineIndex: item.sdpMLineIndex,
-                }),
-              )
-              .catch(() => {});
+            void pc.addIceCandidate(new RTCIceCandidate(candidateInit)).catch(() => {});
           }
         },
       );
 
       attachStreamsToMediaElements();
-      return pc;
+      return { pc, effectiveCallType };
     },
     [room.roomId, uid, attachStreamsToMediaElements],
   );
@@ -247,12 +312,13 @@ export function DirectCallOverlay({
 
       const callId = generateCallId();
       activeCallIdRef.current = callId;
+      hasObservedCallDocRef.current = false;
       setInCallSessionId(callId);
       setActiveCallType(callType);
       setCallStateLabel('Ringing...');
 
       try {
-        const pc = await setupPeerConnection(callId, callType);
+        const { pc, effectiveCallType } = await setupPeerConnection(callId, callType);
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
 
@@ -261,13 +327,15 @@ export function DirectCallOverlay({
           callId,
           callerId: uid,
           callerName: userName,
-          callType,
+          callType: effectiveCallType,
           offerSdp: offer.sdp ?? '',
         });
       } catch (err) {
         cleanupPeerConnection();
         if (err instanceof DOMException && err.name === 'NotAllowedError') {
           setCallError('Allow microphone/camera access in your browser to place a call.');
+        } else if (err instanceof DOMException && err.name === 'NotFoundError') {
+          setCallError('No microphone was detected on this device.');
         } else {
           setCallError(err instanceof Error ? err.message : 'Unable to start call.');
         }
@@ -275,15 +343,17 @@ export function DirectCallOverlay({
     })();
   }, [outgoingRequest, onClearOutgoingRequest, cleanupPeerConnection, setupPeerConnection, room.roomId, uid, userName]);
 
-  // Apply remote SDP answer once callee accepts, or hang up if call ended remotely
+  // Apply remote SDP answer once callee accepts, or hang up ONLY if an observed call ends remotely
   useEffect(() => {
     if (!inCallSessionId) return;
 
-    // If Firestore shows no active call anymore, the other peer ended or declined it
+    if (incomingOrActiveCall && incomingOrActiveCall.callId === inCallSessionId) {
+      hasObservedCallDocRef.current = true;
+    }
+
+    // Only auto-close after Firestore has emitted this call doc at least once and then removed it
     if (!incomingOrActiveCall) {
-      const pc = pcRef.current;
-      // Only close if we already finished creating offer (caller) or answered (callee)
-      if (pc && (pc.localDescription !== null)) {
+      if (hasObservedCallDocRef.current) {
         cleanupPeerConnection();
       }
       return;
@@ -299,33 +369,38 @@ export function DirectCallOverlay({
     ) {
       remoteAnswerAppliedRef.current = true;
       setCallStateLabel('Connecting audio...');
-      void pcRef.current
+      const pc = pcRef.current;
+      void pc
         .setRemoteDescription(
           new RTCSessionDescription({
             type: 'answer',
             sdp: incomingOrActiveCall.answerSdp,
           }),
         )
+        .then(() => flushPendingCandidates(pc))
         .catch(() => {});
     }
-  }, [incomingOrActiveCall, inCallSessionId, uid, cleanupPeerConnection]);
+  }, [incomingOrActiveCall, inCallSessionId, uid, cleanupPeerConnection, flushPendingCandidates]);
 
   const handleAcceptIncoming = async (call: DirectCall) => {
     setCallError(null);
     cleanupPeerConnection();
     activeCallIdRef.current = call.callId;
+    hasObservedCallDocRef.current = true;
     setInCallSessionId(call.callId);
     setActiveCallType(call.callType);
     setCallStateLabel('Connecting...');
 
     try {
-      const pc = await setupPeerConnection(call.callId, call.callType);
+      const { pc } = await setupPeerConnection(call.callId, call.callType);
       await pc.setRemoteDescription(
         new RTCSessionDescription({
           type: 'offer',
           sdp: call.offerSdp,
         }),
       );
+      await flushPendingCandidates(pc);
+
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
 
@@ -340,6 +415,8 @@ export function DirectCallOverlay({
       cleanupPeerConnection();
       if (err instanceof DOMException && err.name === 'NotAllowedError') {
         setCallError('Allow microphone/camera permissions to answer this call.');
+      } else if (err instanceof DOMException && err.name === 'NotFoundError') {
+        setCallError('No microphone was detected on this device.');
       } else {
         setCallError(err instanceof Error ? err.message : 'Unable to answer call.');
       }

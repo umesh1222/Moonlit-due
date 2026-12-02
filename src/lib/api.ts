@@ -6,6 +6,7 @@ import type {
   PersonalityFlavor,
   RelationshipMode,
 } from '../types';
+import type { ClientTimeContext } from './timeContext';
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const response = await fetch(url, {
@@ -39,6 +40,7 @@ export function fetchOpeningMessages(params: {
   personalityFlavor: PersonalityFlavor;
   chatLanguage: ChatLanguage;
   memories: Array<{ content: string; category: string }>;
+  clientTime?: ClientTimeContext;
 }): Promise<ChatTurnResponse> {
   return postJson<ChatTurnResponse>('/api/chat/opening', params);
 }
@@ -54,6 +56,7 @@ export function fetchCompanionReply(params: {
   history: Array<{ sender: 'user' | 'companion'; text: string }>;
   userMessage: string;
   conversationTurns: number;
+  clientTime?: ClientTimeContext;
 }): Promise<ChatTurnResponse> {
   return postJson<ChatTurnResponse>('/api/chat/reply', params);
 }

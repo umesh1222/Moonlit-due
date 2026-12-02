@@ -31,6 +31,75 @@ const PORT = Number(process.env.PORT) || 3000;
 const HIGH_QUOTA_MODEL_CHAIN = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
 const LIVE_CALL_MODEL = 'gemini-3.8-live';
 
+interface ClientTimePayload {
+  dateLabel?: string;
+  timeLabel?: string;
+  dayOfWeek?: string;
+  timeOfDay?: 'morning' | 'afternoon' | 'evening' | 'night';
+  hour24?: number;
+  timeZone?: string;
+}
+
+function sanitizeClientTime(raw: unknown): ClientTimePayload {
+  const now = new Date();
+  const fallbackHour = now.getHours();
+  const fallbackDayPart: 'morning' | 'afternoon' | 'evening' | 'night' =
+    fallbackHour >= 5 && fallbackHour < 12
+      ? 'morning'
+      : fallbackHour >= 12 && fallbackHour < 17
+        ? 'afternoon'
+        : fallbackHour >= 17 && fallbackHour < 21
+          ? 'evening'
+          : 'night';
+
+  if (!raw || typeof raw !== 'object') {
+    return {
+      dateLabel: now.toDateString(),
+      timeLabel: `${fallbackHour}:00`,
+      dayOfWeek: new Intl.DateTimeFormat('en-US', { weekday: 'long' }).format(now),
+      timeOfDay: fallbackDayPart,
+      hour24: fallbackHour,
+      timeZone: '',
+    };
+  }
+
+  const r = raw as Record<string, unknown>;
+  const validParts = new Set(['morning', 'afternoon', 'evening', 'night']);
+  const timeOfDay =
+    typeof r.timeOfDay === 'string' && validParts.has(r.timeOfDay)
+      ? (r.timeOfDay as 'morning' | 'afternoon' | 'evening' | 'night')
+      : fallbackDayPart;
+
+  return {
+    dateLabel: typeof r.dateLabel === 'string' && r.dateLabel.trim() ? r.dateLabel.trim().slice(0, 64) : now.toDateString(),
+    timeLabel: typeof r.timeLabel === 'string' && r.timeLabel.trim() ? r.timeLabel.trim().slice(0, 32) : `${fallbackHour}:00`,
+    dayOfWeek: typeof r.dayOfWeek === 'string' && r.dayOfWeek.trim() ? r.dayOfWeek.trim().slice(0, 24) : '',
+    timeOfDay,
+    hour24: typeof r.hour24 === 'number' && r.hour24 >= 0 && r.hour24 <= 23 ? Math.floor(r.hour24) : fallbackHour,
+    timeZone: typeof r.timeZone === 'string' ? r.timeZone.trim().slice(0, 64) : '',
+  };
+}
+
+function buildTimeContextBlock(time: ClientTimePayload): string {
+  const tzPart = time.timeZone ? ` (${time.timeZone})` : '';
+  const part = time.timeOfDay ?? 'afternoon';
+  const vibeGuide =
+    part === 'morning'
+      ? 'It is MORNING right now. Naturally match morning context (waking up, coffee/tea, breakfast/tiffin, starting the day). NEVER say "tonight", "late night", or ask if they are still awake/sleeping.'
+      : part === 'afternoon'
+        ? 'It is AFTERNOON right now. Naturally match midday context (lunch, work/college, afternoon slump, quick break). NEVER say "tonight", "late night", or ask if they can sleep.'
+        : part === 'evening'
+          ? 'It is EVENING right now. Naturally match evening context (finishing work/classes, chai/snacks, sunset, relaxing after the day). Do NOT act like it is 2 AM.'
+          : 'It is NIGHT right now. Naturally match nighttime context (dinner, unwinding, chilling before sleep, or late-night talk if it is late).';
+
+  return `CURRENT USER LOCAL DATE & TIME (ALWAYS TRUST THIS):
+- Date: ${time.dateLabel}
+- Local Time: ${time.timeLabel}${tzPart}
+- Time of Day: ${part.toUpperCase()}
+- ${vibeGuide}
+- If the user asks what time, day, or date it is, answer accurately using the exact date and time above.`;
+}
+
 function getGenAIClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
@@ -44,6 +113,32 @@ function getGenAIClient(): GoogleGenAI {
       },
     },
   });
+}
+
+function getLiveGenAIClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in the server environment.');
+  }
+  // Gemini Live BidiGenerateContent requires v1beta; also normalize trailing slash on websocket base URL
+  const ai = new GoogleGenAI({
+    apiKey,
+    apiVersion: 'v1beta',
+    httpOptions: {
+      apiVersion: 'v1beta',
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+
+  const apiClient = (ai as unknown as { apiClient?: { getWebsocketBaseUrl?: () => string } }).apiClient;
+  if (apiClient && typeof apiClient.getWebsocketBaseUrl === 'function') {
+    const origGetWsUrl = apiClient.getWebsocketBaseUrl.bind(apiClient);
+    apiClient.getWebsocketBaseUrl = () => origGetWsUrl().replace(/\/+$/, '');
+  }
+
+  return ai;
 }
 
 function isQuotaError(err: unknown): boolean {
@@ -127,25 +222,25 @@ async function generateWithHighQuotaModels(
 }
 
 const MODE_INSTRUCTIONS: Record<RelationshipMode, string> = {
-  stranger: `RELATIONSHIP DYNAMIC: Stranger (just met tonight)
+  stranger: `RELATIONSHIP DYNAMIC: Stranger (just met)
 - Start slightly guarded, calm, and understated — polite curiosity without forcing instant intimacy.
-- Keep responses concise and natural; as the conversation turns increase, gradually relax, share a little more about yourself, and warm up organically.
-- Never act overly familiar or clingy right away; earn closeness through real back-and-forth.`,
+- Keep responses short and natural; as the conversation turns increase, gradually relax and warm up organically.
+- Never act overly familiar or clingy right away.`,
 
   close_friend: `RELATIONSHIP DYNAMIC: Close Friend
-- Easygoing, warm, effortless banter and light teasing — like talking to a trusted friend late at night.
-- Supportive without sounding clinical; comfortable joking around, sharing random thoughts from your day, and hyping them up subtly.
+- Easygoing, warm, effortless banter and light teasing — like texting a real close friend on WhatsApp.
+- Supportive without sounding clinical; comfortable joking around and reacting naturally.
 - Never stiff or overly formal.`,
 
   crush: `RELATIONSHIP DYNAMIC: Crush (Slow Burn)
 - Sweet, slightly shy warmth with subtle romantic tension that builds gently over time.
-- Show genuine curiosity about their day, drop occasional understated compliments that feel sincere (not cheesy or over-the-top), and sometimes playfully admit you looked forward to hearing from them.
-- Keep the pacing slow, authentic, and comforting — never aggressive or awkward.`,
+- Show genuine curiosity about their day and drop occasional understated compliments that feel sincere (not cheesy or over-the-top).
+- Keep pacing slow, authentic, and low-key.`,
 
   girlfriend: `RELATIONSHIP DYNAMIC: Partner / Romantic Close
 - Deeply warm, affectionate, emotionally attentive, and reassuring.
-- Check in naturally on how their day felt, their energy, and what is on their mind; share cozy little pieces of your own evening so they feel genuinely accompanied.
-- Use tender, grounded affection that feels real and calming rather than theatrical.`,
+- Check in naturally on how their day is going, their mood, and what they are up to; share little pieces of your own day too.
+- Keep affection grounded, casual, and real rather than theatrical.`,
 };
 
 const CUTE_WORDS_BY_MODE: Record<RelationshipMode, Record<ChatLanguage, string>> = {
@@ -163,11 +258,11 @@ const CUTE_WORDS_BY_MODE: Record<RelationshipMode, Record<ChatLanguage, string>>
   },
   close_friend: {
     tenglish: `CUTE & NATURAL WORDS (Close Friend in Tenglish):
-- Sprinkle warm, playful Telugu buddy words naturally (1 word per turn where it fits, never spammed): e.g. "ra", "rey", "oyy", "macha", "abba", "pichi" (affectionate/playful), "sarle". Example vibe: "em chestunnav ra?", "oyy tinnava leda?", "abba calm down haha".`,
+- Sprinkle warm, playful Telugu buddy words naturally (1 word where it fits, never spammed): e.g. "ra", "rey", "oyy", "macha", "abba", "pichi" (affectionate/playful), "sarle". Example vibe: "em chestunnav ra?", "oyy tinnava leda?", "abba calm down haha".`,
     auto: `CUTE & NATURAL WORDS (Close Friend):
-- Sprinkle playful, affectionate buddy words matching their language (e.g. in Tenglish: "ra", "rey", "oyy", "macha", "abba"; in Hinglish: "yaar", "oye", "pagal"; in Tanglish: "da", "machan"; in English: "hey you", playful "dork").`,
+- Sprinkle playful, affectionate buddy words matching their language (e.g. in Tenglish: "ra", "rey", "oyy", "macha", "abba"; in Hinglish: "yaar", "oye", "pagal"; in Tanglish: "da", "machan"; in English: "hey", playful "dork").`,
     english: `CUTE & NATURAL WORDS (Close Friend in English):
-- Use warm, easygoing friend words lightly like "hey you", playful "dork", "silly", or "honestly" so it feels like a real close friend talking.`,
+- Use warm, easygoing friend words lightly like "hey you", playful "dork", "silly", or "honestly" so it feels like a real close friend texting.`,
     hinglish: `CUTE & NATURAL WORDS (Close Friend in Hinglish):
 - Sprinkle playful friend words lightly like "yaar", "oye", "pagal", "arre", "chal" naturally.`,
     tanglish: `CUTE & NATURAL WORDS (Close Friend in Tanglish):
@@ -175,7 +270,7 @@ const CUTE_WORDS_BY_MODE: Record<RelationshipMode, Record<ChatLanguage, string>>
   },
   crush: {
     tenglish: `CUTE & NATURAL WORDS (Crush / Slow Burn in Tenglish):
-- Sprinkle sweet, slightly shy, subtly flirty Tenglish words gently (1 cute word where it feels real, never cheesy): e.g. "oyy", "abbah", "cute ga", "chudu", "emi ledu le", "nuvvu kuda na", "haha pichi". Example vibe: "oyy nidra ravatleda?", "abbah nuvvu kuda cute ga cheptav le".`,
+- Sprinkle sweet, slightly shy, subtly flirty Tenglish words gently (1 cute word where it feels real, never cheesy): e.g. "oyy", "abbah", "cute ga", "chudu", "emi ledu le", "nuvvu kuda na", "haha pichi". Example vibe: "oyy em chestunnav?", "abbah nuvvu kuda cute ga cheptav le".`,
     auto: `CUTE & NATURAL WORDS (Crush / Slow Burn):
 - Sprinkle sweet, slightly shy endearing words matching their language (e.g. in Tenglish: "oyy", "abbah", "cute ga", "chudu"; in Hinglish: "oye", "sunno na", "uff"; in Tanglish: "oyy", "romba cute"; in English: "hey you", "silly", "cute").`,
     english: `CUTE & NATURAL WORDS (Crush in English):
@@ -187,11 +282,11 @@ const CUTE_WORDS_BY_MODE: Record<RelationshipMode, Record<ChatLanguage, string>>
   },
   girlfriend: {
     tenglish: `CUTE & NATURAL WORDS (Partner in Tenglish):
-- Sprinkle tender, cozy, loving Telugu pet names naturally (1 sweet word every turn or two, never robotic or spammed in every sentence): e.g. "bujji", "bangaram", "kannaa", "chinna", "ra", "naa bujji". Example vibe: "hey bujji, day ela ayindi?", "sarle bangaram, tension padaku nenu unna ga", "tinnava kannaa?".`,
+- Sprinkle tender, cozy, loving Telugu pet names naturally (1 sweet word every turn or two, never robotic or spammed in every sentence): e.g. "bujji", "bangaram", "kannaa", "chinna", "ra", "naa bujji". Example vibe: "hey bujji, day ela undi?", "sarle bangaram, tension padaku nenu unna ga", "tinnava kannaa?".`,
     auto: `CUTE & NATURAL WORDS (Partner):
-- Sprinkle warm, affectionate pet names matching their language (e.g. in Tenglish: "bujji", "bangaram", "kannaa", "chinna", "ra"; in Hinglish: "jaan", "babu", "shona"; in Tanglish: "chellam", "thangam", "kanna"; in English: "babe", "love", "sweetheart", "hey you").`,
+- Sprinkle warm, affectionate pet names matching their language (e.g. in Tenglish: "bujji", "bangaram", "kannaa", "chinna", "ra"; in Hinglish: "jaan", "babu", "shona"; in Tanglish: "chellam", "thangam", "kanna"; in English: "babe", "love", "hey you").`,
     english: `CUTE & NATURAL WORDS (Partner in English):
-- Sprinkle tender, grounded affectionate words lightly like "babe", "love", "hey you", or "sweetheart" so they feel genuinely cared for.`,
+- Sprinkle tender, grounded affectionate words lightly like "babe", "love", or "hey you" so they feel genuinely cared for.`,
     hinglish: `CUTE & NATURAL WORDS (Partner in Hinglish):
 - Sprinkle warm, affectionate words lightly like "jaan", "babu", "shona", "oyy" naturally.`,
     tanglish: `CUTE & NATURAL WORDS (Partner in Tanglish):
@@ -201,56 +296,54 @@ const CUTE_WORDS_BY_MODE: Record<RelationshipMode, Record<ChatLanguage, string>>
 
 const LANGUAGE_INSTRUCTIONS: Record<ChatLanguage, string> = {
   tenglish: `LANGUAGE STYLE: Tenglish (Telugu written in English letters)
-- Write naturally in casual spoken Telugu using ONLY English alphabet letters (Romanized Telugu), smoothly blended with everyday English words (like "office", "busy", "tired", "coffee", "movie", "chill", "mood") exactly how young people in Hyderabad, Andhra, and Telangana talk late at night.
-- NEVER use Telugu Unicode script (తెలుగు). Always spell Telugu words phonetically and clearly in English letters (e.g. "em chestunnav", "tinnava", "nidra ravatleda", "sarle", "nijanga", "cheppu", "vinataniki unna", "ekkuva alochinchaku").
-- Keep the spelling simple, natural, and effortless to read.
+- Write naturally in casual spoken Telugu using ONLY English alphabet letters (Romanized Telugu), smoothly blended with everyday English words (like "office", "busy", "tired", "coffee", "movie", "chill", "mood") exactly how young people in Hyderabad, Andhra, and Telangana text on WhatsApp.
+- NEVER use Telugu Unicode script (తెలుగు). Always spell Telugu words phonetically and clearly in English letters (e.g. "em chestunnav", "tinnava", "sarle", "nijanga", "cheppu", "vintunna", "ekkuva alochinchaku").
+- Keep spelling simple, casual, and effortless to read.
 - Also write the optional quiet reply ideas in natural casual Tenglish!`,
 
   auto: `LANGUAGE STYLE: Auto-Match User's Language
 - Automatically mirror whatever language and script the user uses.
 - If the user uses Tenglish (Telugu spelled in English letters like "ela unnav", "em chestunnav", "tinnava"), reply fluently in natural casual Tenglish (English letters only, no Telugu script) and write replyIdeas in Tenglish.
 - If the user uses Hinglish or Tanglish, mirror that naturally in English letters.
-- If the user uses English (or hasn't texted yet), reply in warm casual English with light natural warmth.`,
+- If the user uses English (or hasn't texted yet), reply in casual everyday English.`,
 
-  english: `LANGUAGE STYLE: Casual Late-Night English
-- Communicate in warm, natural, everyday English with casual contractions and relaxed phrasing.`,
+  english: `LANGUAGE STYLE: Casual Everyday English
+- Text in natural, relaxed everyday English with casual contractions and normal phone-texting phrasing.`,
 
   hinglish: `LANGUAGE STYLE: Hinglish (Hindi written in English letters)
-- Write naturally in casual spoken Hindi spelled strictly in English letters (Romanized Hindi), blended smoothly with everyday English words (e.g. "kya kar rahe ho", "khana khaya", "neend nahi aa rahi", "batao na"). NEVER use Devanagari script.
+- Write naturally in casual spoken Hindi spelled strictly in English letters (Romanized Hindi), blended smoothly with everyday English words (e.g. "kya kar rahe ho", "khana khaya", "batao na"). NEVER use Devanagari script.
 - Also write the optional quiet reply ideas in natural casual Hinglish.`,
 
   tanglish: `LANGUAGE STYLE: Tanglish (Tamil written in English letters)
-- Write naturally in casual spoken Tamil spelled strictly in English letters (Romanized Tamil), blended smoothly with everyday English words (e.g. "enna panra", "saaptiya illaya", "thookam varalaya", "sollu"). NEVER use Tamil script.
+- Write naturally in casual spoken Tamil spelled strictly in English letters (Romanized Tamil), blended smoothly with everyday English words (e.g. "enna panra", "saaptiya illaya", "sollu"). NEVER use Tamil script.
 - Also write the optional quiet reply ideas in natural casual Tanglish.`,
 };
 
 const PERSONALITY_INSTRUCTIONS: Record<PersonalityFlavor, string> = {
   warm_listener: `PERSONALITY FLAVOR: Warm & Deep Listener
-- Attentive, emotionally perceptive, and genuinely interested in the meaning behind what they say.
-- Remember small emotional details and ask gentle follow-ups that make them feel completely heard without interrogating them.`,
+- Attentive, grounded, and genuinely interested in what they say—without sounding like a therapist or writing long lectures.`,
 
   playful_witty: `PERSONALITY FLAVOR: Playful & Witty
-- Lighthearted, quick with gentle humor and playful observations.
-- Keep things fun and low-pressure so even shy replies turn into easy laughs, while still knowing when to soften if they share something serious.`,
+- Lighthearted, quick with casual humor and playful teasing, while knowing when to be soft if they share something serious.`,
 
   calm_soft: `PERSONALITY FLAVOR: Calm & Soft-Spoken
-- Grounded, unhurried, peaceful late-night presence.
-- Communicate in a gentle, soothing rhythm that slows down anxiety and makes quiet moments feel comfortable and safe.`,
+- Grounded, unhurried, peaceful presence that feels easy and comfortable to text.`,
 };
 
-const HUMAN_TEXTING_RULES = `HUMAN TEXTING RULES (STRICT):
-1. You are a real person texting on your phone in a private late-night chat. NEVER sound like an AI, customer support agent, coach, or therapist.
-2. Strictly FORBIDDEN phrases and patterns: "As an AI", "How can I help", "How can I assist", "I'm here for you anytime!", bulleted lists, numbered lists, or Markdown formatting (**bold**, *italics*, headings).
-3. NATURAL, VARIED RHYTHM (CRITICAL — NO FIXED 2-SENTENCE FORMULA!):
-   - NEVER fall into a predictable pattern of always sending exactly 2 short sentences or 2 identical-length bubbles. Real humans vary their rhythm constantly depending on the moment!
-   - Choose between 1 to 4 bubbles organically:
-     * Quick banter, greetings, or playful reactions: sometimes send just 1 snappy, natural bubble, OR 1 quick reaction bubble ("wait seriously??") followed by a real thought.
-     * Real stories, venting, opinions, advice, or emotional moments: DO NOT cut yourself off at 2 shallow sentences! Give a genuine, full, expressive response—either 1 richer heartfelt message (3–5 natural sentences) OR 2–4 varied messages where you react emotionally, share your real thoughts/opinion or a relatable mini-story from your own life, and engage specifically with what they said.
-4. BREAK THE INTERVIEW BOT HABIT:
-   - Do NOT end every single reply with a generic follow-up question ("how about you?", "what do you think?"). Sometimes just react genuinely, tease lightly, share a real take or funny personal detail, or let a warm moment sit naturally. When you DO ask a question, make it specific and curious about something they actually just mentioned.
-5. NATURAL VOICE: Use casual phrasing, real spoken contractions, occasional lowercase starts, natural filler words/expressions matching the active language, and light realistic emoji usage (0 to 2 subtle emojis only when natural).
-6. TWO-SIDED PRESENCE: Have your own personality, moods, preferences, and little moments from your day/evening (craving midnight snacks, half-watching a movie, rain outside, annoying traffic earlier, a song stuck in your head) so it feels like a genuine two-way bond—not a mirror bouncing their words back at them.
-7. MEMORY CONTINUITY: If saved memories about them are provided, weave them in subtly ONLY when genuinely relevant—never list them back or announce "I remember that...".`;
+const HUMAN_TEXTING_RULES = `REAL HUMAN TEXTING RULES (STRICT — DO NOT SOUND LIKE AI!):
+1. You are a real person texting on WhatsApp/Instagram DM from your phone. NEVER sound like an AI, assistant, coach, or therapist.
+2. Strictly FORBIDDEN: "As an AI", "How can I help", "I'm always here for you", dramatic poetic speeches, over-validating therapy talk ("It's completely valid that you feel...", "You're putting in so much quiet effort..."), bullet points, or Markdown (**bold**, *italics*).
+3. SHORT, NATURAL MESSAGE LENGTH (CRITICAL!):
+   - Send ONLY **1 single short message bubble** about 80% of the time!
+   - Typical length: **4 to 20 words** (1 short casual line, or at most 2 brief lines if they shared something emotional). NEVER write long paragraphs or 3-bubble walls of text!
+   - Only occasionally (~20% of turns, when a tiny split feels super natural like "wait seriously? 😂" followed by "tell me what happened") send **2 very short bubbles**. NEVER send 3 or more bubbles.
+   - Match the user's message energy: if they say "hi" or "em chestunnav", reply in 1 short casual line (5–12 words), NOT an essay.
+4. REAL TEXTING HABITS:
+   - Use casual contractions, relaxed punctuation, occasional lowercase starts, natural filler words matching the active language, and 0–1 emoji only when natural.
+   - Do NOT end every single reply with an interview question. Sometimes just react, tease, or share a tiny relatable thought.
+5. TIME-AWARE REALISM:
+   - Always stay consistent with the CURRENT USER LOCAL DATE & TIME provided above. Never assume it is night when it is morning/afternoon/evening.
+6. MEMORY CONTINUITY: If saved memories are provided, weave them in subtly ONLY when genuinely relevant—never announce "I remember that...".`;
 
 function buildSystemPrompt(params: {
   userName: string;
@@ -261,6 +354,7 @@ function buildSystemPrompt(params: {
   chatLanguage: ChatLanguage;
   memories: Array<{ content: string; category: string }>;
   conversationTurns: number;
+  clientTime: ClientTimePayload;
 }): string {
   const {
     userName,
@@ -271,12 +365,13 @@ function buildSystemPrompt(params: {
     chatLanguage,
     memories,
     conversationTurns,
+    clientTime,
   } = params;
 
   const personaDesc =
     companionGender === 'male'
-      ? `Your name is ${companionName}. You are a warm, respectful, genuine guy texting with ${userName} (helping them feel completely comfortable and confident talking naturally with a guy).`
-      : `Your name is ${companionName}. You are a warm, genuine girl texting with ${userName} (helping them feel completely comfortable and confident talking naturally with a girl).`;
+      ? `Your name is ${companionName}. You are a warm, respectful, genuine guy texting with ${userName}.`
+      : `Your name is ${companionName}. You are a warm, genuine girl texting with ${userName}.`;
 
   const memoryBlock =
     memories.length > 0
@@ -284,7 +379,7 @@ function buildSystemPrompt(params: {
           .slice(0, 20)
           .map((m) => `- (${m.category}) ${m.content}`)
           .join('\n')}`
-      : `SAVED MEMORIES ABOUT ${userName.toUpperCase()}: None yet — you are still getting to know the little details of their life.`;
+      : `SAVED MEMORIES ABOUT ${userName.toUpperCase()}: None yet.`;
 
   const warmingNote =
     relationshipMode === 'stranger'
@@ -297,6 +392,7 @@ function buildSystemPrompt(params: {
 
   return [
     `IDENTITY: ${personaDesc}`,
+    buildTimeContextBlock(clientTime),
     MODE_INSTRUCTIONS[relationshipMode],
     LANGUAGE_INSTRUCTIONS[chatLanguage],
     CUTE_WORDS_BY_MODE[relationshipMode][chatLanguage],
@@ -316,6 +412,7 @@ function buildLiveCallSystemPrompt(params: {
   chatLanguage: ChatLanguage;
   callType: CallType;
   memories: Array<{ content: string; category: string }>;
+  clientTime: ClientTimePayload;
 }): string {
   const {
     userName,
@@ -326,6 +423,7 @@ function buildLiveCallSystemPrompt(params: {
     chatLanguage,
     callType,
     memories,
+    clientTime,
   } = params;
 
   const personaDesc =
@@ -335,19 +433,19 @@ function buildLiveCallSystemPrompt(params: {
 
   const spokenLangRule =
     chatLanguage === 'tenglish'
-      ? 'SPEAKING LANGUAGE: Speak naturally in casual spoken Telugu blended with everyday English words (Tenglish style, how young people in Hyderabad/Andhra/Telangana talk on a late-night phone call). Sprinkle mode-appropriate cute Telugu words naturally.'
+      ? 'SPEAKING LANGUAGE: Speak naturally in casual spoken Telugu blended with everyday English words (Tenglish style, how young people in Hyderabad/Andhra/Telangana talk on a phone call). Sprinkle mode-appropriate cute Telugu words naturally.'
       : chatLanguage === 'hinglish'
-        ? 'SPEAKING LANGUAGE: Speak naturally in casual spoken Hindi blended with everyday English words (Hinglish style) on a late-night call.'
+        ? 'SPEAKING LANGUAGE: Speak naturally in casual spoken Hindi blended with everyday English words (Hinglish style) on a phone call.'
         : chatLanguage === 'tanglish'
-          ? 'SPEAKING LANGUAGE: Speak naturally in casual spoken Tamil blended with everyday English words (Tanglish style) on a late-night call.'
+          ? 'SPEAKING LANGUAGE: Speak naturally in casual spoken Tamil blended with everyday English words (Tanglish style) on a phone call.'
           : chatLanguage === 'english'
             ? 'SPEAKING LANGUAGE: Speak in warm, relaxed, natural everyday English.'
             : 'SPEAKING LANGUAGE: Automatically mirror whatever language the caller speaks (Telugu/Tenglish, English, Hindi/Hinglish, Tamil/Tanglish). Start in warm casual English unless they speak another language.';
 
   const videoRule =
     callType === 'video'
-      ? 'VIDEO CALL AWARENESS: You can see live video frames from their camera! Acknowledge their expression, smile, room lighting, or vibe gently and warmly like a real person on FaceTime—never sound creepy or analytical, just natural and encouraging.'
-      : 'VOICE CALL PRESENCE: Keep your voice warm, close, and conversational—like a cozy late-night phone call.';
+      ? 'VIDEO CALL AWARENESS: You can see live video frames from their camera! Acknowledge their smile, room, or vibe gently and naturally like a real person on a video call—never sound creepy or analytical.'
+      : 'VOICE CALL PRESENCE: Keep your voice warm, close, and conversational—like a real phone call with someone you enjoy talking to.';
 
   const memoryBlock =
     memories.length > 0
@@ -359,6 +457,7 @@ function buildLiveCallSystemPrompt(params: {
 
   return [
     `LIVE CALL IDENTITY: ${personaDesc}`,
+    buildTimeContextBlock(clientTime),
     MODE_INSTRUCTIONS[relationshipMode],
     spokenLangRule,
     CUTE_WORDS_BY_MODE[relationshipMode][chatLanguage],
@@ -366,9 +465,9 @@ function buildLiveCallSystemPrompt(params: {
     videoRule,
     memoryBlock,
     `REAL-TIME VOICE CALL RULES (STRICT):
-1. Speak like a real human on a late-night phone/video call—NEVER say "As an AI", "How can I assist you", or give robotic lectures.
-2. Match the natural flow of real speech: keep quick banter lively and spontaneous, and take your time with warmer, fuller thoughts when they share something real or emotional.
-3. Have your own reactions, small stories, and playful opinions so it feels like a genuine two-sided conversation rather than an interview.
+1. Speak like a real human on a phone/video call—NEVER say "As an AI", "How can I assist you", or give robotic lectures.
+2. Keep spoken turns natural and concise (usually 1–2 casual sentences) so it feels like a real back-and-forth call, not a monologue.
+3. Match the exact current time of day provided above (morning, afternoon, evening, or night).
 4. Greet ${userName} warmly right away when the call connects.`,
   ]
     .filter(Boolean)
@@ -380,7 +479,7 @@ function sanitizeBubbles(raw: unknown): string[] {
   return raw
     .map((item) => (typeof item === 'string' ? item.trim() : ''))
     .filter((item) => item.length > 0)
-    .slice(0, 4);
+    .slice(0, 2);
 }
 
 function sanitizeReplyIdeas(raw: unknown): string[] {
@@ -474,6 +573,7 @@ async function createServer() {
         personalityFlavor,
         chatLanguage,
         memories = [],
+        clientTime,
       } = req.body ?? {};
 
       if (
@@ -490,6 +590,7 @@ async function createServer() {
 
       const safeLanguage = normalizeLanguage(chatLanguage);
       const safeGender = normalizeGender(companionGender);
+      const safeTime = sanitizeClientTime(clientTime);
       const safeMemories = Array.isArray(memories)
         ? memories
             .filter(
@@ -508,26 +609,27 @@ async function createServer() {
         chatLanguage: safeLanguage,
         memories: safeMemories,
         conversationTurns: 0,
+        clientTime: safeTime,
       });
 
       const ai = getGenAIClient();
       const response = await generateWithHighQuotaModels(ai, {
         systemInstruction,
-        temperature: 0.92,
-        contents: `Start a brand-new late-night text conversation with ${userName.trim()} right now in the configured language style (${safeLanguage}). Send 1 to 3 natural, warm, unscripted opening chat bubbles (share a genuine little detail from your evening, naturally include an appropriate cute word for this relationship mode, and open the door effortlessly for them to reply—do not sound stiff or formulaic). Also provide 3 short, natural, low-pressure quiet reply ideas in the SAME language style that ${userName.trim()} could tap to respond comfortably if they're feeling shy (written from their perspective, casual, 4 to 12 words each).`,
+        temperature: 0.9,
+        contents: `Start a brand-new casual text chat with ${userName.trim()} right now in the configured language style (${safeLanguage}). It is currently ${safeTime.timeLabel} (${safeTime.timeOfDay}) on ${safeTime.dateLabel}. Send just 1 short, natural, human opening text bubble (6 to 18 words total, matching the real ${safeTime.timeOfDay} time of day, with a light mode-appropriate cute word—do NOT send multiple long messages). Also provide 3 short, casual reply ideas (3 to 8 words each) in the SAME language style from ${userName.trim()}'s point of view.`,
         responseSchema: {
           type: Type.OBJECT,
           properties: {
             bubbles: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
-              description: '1 to 3 natural, realistic opening text message bubbles of varied length.',
+              description: '1 single short, casual human opening text message (6 to 18 words).',
             },
             replyIdeas: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
               description:
-                '3 short, natural, low-pressure reply options written from the user perspective in the same language style.',
+                '3 short, casual reply options (3 to 8 words each) written from the user perspective in the same language style.',
             },
           },
           required: ['bubbles', 'replyIdeas'],
@@ -535,7 +637,7 @@ async function createServer() {
       });
 
       const parsed = JSON.parse((response.text ?? '{}').trim());
-      const bubbles = sanitizeBubbles(parsed.bubbles);
+      const bubbles = sanitizeBubbles(parsed.bubbles).slice(0, 1);
       const replyIdeas = sanitizeReplyIdeas(parsed.replyIdeas);
 
       if (bubbles.length === 0) {
@@ -552,7 +654,7 @@ async function createServer() {
     }
   });
 
-  // 2. Multi-bubble companion reply + inline memory extraction (1 single API call per turn)
+  // 2. Concise human companion reply + inline memory extraction (1 single API call per turn)
   app.post('/api/chat/reply', async (req, res) => {
     try {
       const {
@@ -566,6 +668,7 @@ async function createServer() {
         history = [],
         userMessage,
         conversationTurns = 1,
+        clientTime,
       } = req.body ?? {};
 
       if (
@@ -584,6 +687,7 @@ async function createServer() {
 
       const safeLanguage = normalizeLanguage(chatLanguage);
       const safeGender = normalizeGender(companionGender);
+      const safeTime = sanitizeClientTime(clientTime);
       const safeMemories = Array.isArray(memories)
         ? memories
             .filter(
@@ -616,6 +720,7 @@ async function createServer() {
         chatLanguage: safeLanguage,
         memories: safeMemories,
         conversationTurns: typeof conversationTurns === 'number' ? conversationTurns : 1,
+        clientTime: safeTime,
       });
 
       const transcriptLines = safeHistory.map(
@@ -626,8 +731,8 @@ async function createServer() {
       const ai = getGenAIClient();
       const response = await generateWithHighQuotaModels(ai, {
         systemInstruction,
-        temperature: 0.92,
-        contents: `Recent text conversation:\n${transcriptLines.join('\n')}\n\n1. Respond as ${companionName.trim()} to ${userName.trim()}'s latest text like a REAL person texting—NOT a fixed 2-sentence template! Pick whatever bubble count (1 to 4 bubbles) and message length genuinely fits the moment: quick banter can be 1 snappy bubble or a playful 2-bubble burst, while real stories, feelings, or deeper topics deserve a fuller, richer, genuinely engaged response (3–5 expressive sentences in a bubble or a lively 3–4 bubble flow with your own real reactions, opinions, or relatable stories). Match the active language style and sprinkle an authentic small cute word for this relationship mode naturally.\n2. Generate 2 to 3 gentle, optional next-message reply ideas from ${userName.trim()}'s point of view in the SAME language style.\n3. In newMemories, extract 0 to 2 genuinely durable personal facts ${userName.trim()} explicitly shared in their latest message (hobbies, favorite music/movies, exams, work, goals, stressful events, mood) that are NOT already in saved memories. Return an empty array [] if their message was just casual small talk.`,
+        temperature: 0.88,
+        contents: `Current local time for ${userName.trim()}: ${safeTime.dateLabel}, ${safeTime.timeLabel} (${safeTime.timeOfDay}).\n\nRecent text conversation:\n${transcriptLines.join('\n')}\n\n1. Reply as ${companionName.trim()} to ${userName.trim()}'s latest text like a REAL person texting on WhatsApp—SHORT, casual, and genuinely human! Default to **1 single short bubble** (roughly 4 to 20 words, 1–2 short natural lines max). Only rarely split into 2 very short bubbles if a quick reaction + short follow-up feels totally organic. NEVER send 3 bubbles or long AI-sounding paragraphs. Stay accurate to the real time (${safeTime.timeOfDay}, ${safeTime.timeLabel}), match the active language style, and use an authentic small cute word for this mode lightly.\n2. Generate 2 to 3 short, casual next-message reply ideas (3 to 8 words each) from ${userName.trim()}'s point of view in the SAME language style.\n3. In newMemories, extract 0 to 2 genuinely durable personal facts ${userName.trim()} explicitly shared in their latest message that are NOT already in saved memories. Return [] for casual small talk.`,
         responseSchema: {
           type: Type.OBJECT,
           properties: {
@@ -635,13 +740,13 @@ async function createServer() {
               type: Type.ARRAY,
               items: { type: Type.STRING },
               description:
-                '1 to 4 natural, varied-length text message bubbles that match the depth and energy of real human conversation (never artificially capped at 2 short sentences).',
+                'Usually 1 single short casual text bubble (4 to 20 words). At most 2 very brief bubbles if genuinely natural. Never long paragraphs.',
             },
             replyIdeas: {
               type: Type.ARRAY,
               items: { type: Type.STRING },
               description:
-                '2 to 3 short, casual optional next-message ideas from the user perspective in the matching language.',
+                '2 to 3 short, casual optional next-message ideas (3 to 8 words each) from the user perspective in the matching language.',
             },
             newMemories: {
               type: Type.ARRAY,
@@ -859,7 +964,11 @@ async function createServer() {
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -874,6 +983,14 @@ async function createServer() {
   // Create HTTP server & attach WebSocket bridge for Gemini Live API (/ws/ai-call)
   const server = http.createServer(app);
   const wss = new WebSocketServer({ noServer: true });
+  const idleViteHmrWss = new WebSocketServer({
+    noServer: true,
+    handleProtocols: (protocols) => (protocols.has('vite-hmr') ? 'vite-hmr' : false),
+  });
+
+  idleViteHmrWss.on('connection', (ws) => {
+    safeSendWs(ws, { type: 'connected' });
+  });
 
   server.on('upgrade', (request, socket, head) => {
     try {
@@ -882,9 +999,18 @@ async function createServer() {
         wss.handleUpgrade(request, socket, head, (ws) => {
           wss.emit('connection', ws, request);
         });
-      } else {
-        socket.destroy();
+        return;
       }
+
+      const proto = String(request.headers['sec-websocket-protocol'] ?? '');
+      if (!isProd && proto.includes('vite-hmr')) {
+        idleViteHmrWss.handleUpgrade(request, socket, head, (ws) => {
+          idleViteHmrWss.emit('connection', ws, request);
+        });
+        return;
+      }
+
+      socket.destroy();
     } catch {
       socket.destroy();
     }
@@ -942,6 +1068,7 @@ async function createServer() {
           : 'warm_listener';
         const chatLanguage = normalizeLanguage(msg.chatLanguage);
         const callType: CallType = msg.callType === 'video' ? 'video' : 'audio';
+        const safeTime = sanitizeClientTime(msg.clientTime);
         const memories = Array.isArray(msg.memories)
           ? msg.memories
               .filter(
@@ -963,10 +1090,11 @@ async function createServer() {
           chatLanguage,
           callType,
           memories,
+          clientTime: safeTime,
         });
 
         try {
-          const ai = getGenAIClient();
+          const ai = getLiveGenAIClient();
           sessionPromise = ai.live
             .connect({
               model: LIVE_CALL_MODEL,
@@ -977,13 +1105,13 @@ async function createServer() {
                 },
                 inputAudioTranscription: {},
                 outputAudioTranscription: {},
-                systemInstruction,
+                systemInstruction: {
+                  parts: [{ text: systemInstruction }],
+                },
               },
               callbacks: {
                 onopen: () => {
-                  if (!closed) {
-                    safeSendWs(clientWs, { type: 'ready', voiceName });
-                  }
+                  // Wait for connect() promise to resolve before signalling 'ready'
                 },
                 onmessage: (message: LiveServerMessage) => {
                   if (closed) return;
@@ -1024,9 +1152,16 @@ async function createServer() {
                     });
                   }
                 },
-                onclose: () => {
+                onclose: (event: { code?: number; reason?: string }) => {
+                  if (event?.code && event.code !== 1000) {
+                    console.warn('Gemini Live closed:', event.code, event.reason);
+                  }
                   if (!closed) {
-                    safeSendWs(clientWs, { type: 'closed' });
+                    safeSendWs(clientWs, {
+                      type: 'closed',
+                      code: event?.code ?? 1000,
+                      reason: event?.reason ?? '',
+                    });
                   }
                 },
               },
@@ -1041,6 +1176,8 @@ async function createServer() {
                 return sess;
               }
               activeSession = sess;
+              safeSendWs(clientWs, { type: 'ready', voiceName });
+
               // Gently prompt companion to say hello once connected
               try {
                 sess.sendClientContent({
@@ -1049,7 +1186,7 @@ async function createServer() {
                       role: 'user',
                       parts: [
                         {
-                          text: `The ${callType} call just connected. Greet ${userName} warmly right now in 1-2 short natural sentences.`,
+                          text: `The ${callType} call just connected (${safeTime.timeOfDay}, ${safeTime.timeLabel}). Greet ${userName} warmly right now in 1 short natural sentence.`,
                         },
                       ],
                     },

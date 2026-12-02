@@ -185,7 +185,7 @@ export function PeopleMessenger({
     const unsubCalls = subscribeActiveDirectCall(
       selectedRoomId,
       (call) => setActiveDirectCall(call),
-      () => {},
+      (err) => setActionError(err.message),
     );
     return () => {
       unsubMessages();

@@ -5,6 +5,7 @@ import type {
   PersonalityFlavor,
   RelationshipMode,
 } from '../types';
+import { getClientTimeContext, type DayPart } from './timeContext';
 
 type ResolvedLang = 'tenglish' | 'english' | 'hinglish' | 'tanglish';
 
@@ -58,7 +59,7 @@ function getCuteWord(mode: RelationshipMode, lang: ResolvedLang): string {
     },
     close_friend: {
       tenglish: ['ra', 'oyy', 'macha', 'rey'],
-      english: ['hey you', 'dork', 'honestly'],
+      english: ['hey', 'dork', 'honestly'],
       hinglish: ['yaar', 'oye', 'arre'],
       tanglish: ['da', 'machan', 'dei'],
     },
@@ -78,6 +79,20 @@ function getCuteWord(mode: RelationshipMode, lang: ResolvedLang): string {
   return pick(map[mode][lang]);
 }
 
+function getDayPartMealTenglish(part: DayPart): string {
+  if (part === 'morning') return 'tiffin';
+  if (part === 'afternoon') return 'lunch';
+  if (part === 'evening') return 'snacks or chai';
+  return 'dinner';
+}
+
+function getDayPartMealEnglish(part: DayPart): string {
+  if (part === 'morning') return 'breakfast';
+  if (part === 'afternoon') return 'lunch';
+  if (part === 'evening') return 'chai or snacks';
+  return 'dinner';
+}
+
 export function generateOfflineOpening(params: {
   userName: string;
   companionName: string;
@@ -89,134 +104,128 @@ export function generateOfflineOpening(params: {
   const lang = detectLanguage(params.chatLanguage);
   const cute = getCuteWord(params.relationshipMode, lang);
   const name = params.userName || 'you';
+  const timeCtx = getClientTimeContext();
+  const part = timeCtx.timeOfDay;
 
   if (lang === 'tenglish') {
-    const openings: Record<RelationshipMode, OfflineReplyResult> = {
-      stranger: {
-        bubbles: [
-          `hey ${name} ${cute}, inka melkone unnava? bayata antha silent ga undi tonight, nenu just coffee pettukoni window daggara kurchunna... nee day ela gadichindi?`,
-        ],
-        replyIdeas: [
-          'avunu inka nidra raledu, day konchem busy ga undi',
-          'just music vintunna, nuvvu em chestunnav?',
-          'bagunde le, konchem tired anthe',
-        ],
+    const timeGreeting: Record<DayPart, Record<RelationshipMode, string>> = {
+      morning: {
+        stranger: `good morning ${name} ${cute}, day ela start ayindi?`,
+        close_friend: `gm ${cute}! lechava leda inka bed lone unnava 😂`,
+        crush: `morning ${name} ${cute}, coffee ayinda?`,
+        girlfriend: `good morning ${cute} ☀️ tiffin tinnava leda?`,
       },
-      close_friend: {
-        bubbles: [
-          `${cute} ${name}!!`,
-          `inka padukoleda enti? nenu oka movie start chesa kani 10 mins ke bore kotti phone pattukuna haha`,
-          `cheppu eroju em jarigindi, any drama or just normal routine?`,
-        ],
-        replyIdeas: [
-          'em ledu ra, nidra ravatledu anthe',
-          'eroju full tired ayipoya, nuvvu tinnava?',
-          'haha em movie adi? nenu kuda bored',
-        ],
+      afternoon: {
+        stranger: `hey ${name} ${cute}, lunch ayinda?`,
+        close_friend: `${cute} ${name}, lunch ayinda leda busy aa?`,
+        crush: `hey ${cute}, afternoon bore kodutunda?`,
+        girlfriend: `hey ${cute}, lunch sarigga tinnava leda?`,
       },
-      crush: {
-        bubbles: [
-          `${cute} ${name}, inka awake aa?`,
-          `nijanga cheppalante evening antha chala quiet ga anipinchindi... nuvvu msg chestav emo ani wait chestunna konchem. day ela vellindi?`,
-        ],
-        replyIdeas: [
-          'aww nijanga na? inka nidra raledu',
-          'day okay le, ipudu konchem better',
-          'em ledu just music pettukoni unna',
-        ],
+      evening: {
+        stranger: `hey ${name} ${cute}, day ela gadichindi?`,
+        close_friend: `${cute} ${name}, evening em plans? chai ayinda?`,
+        crush: `hey ${cute}, evening free ye na?`,
+        girlfriend: `hey ${cute}, day ela ayindi? konchem rest teesko`,
       },
-      girlfriend: {
-        bubbles: [
-          `hey ${cute} 🌙`,
-          `mundu cheppu—dinner sarigga tinnava leda, leka malli skip chesava?`,
-          `day antha busy ayi untav kada, phone pattukoni konchem relax avvu. anni vishayalu cheppu naaku`,
-        ],
-        replyIdeas: [
-          'tinna le, nuvvu tinnava?',
-          'konchem tired ga undi, neetho matladithe relax avtundi',
-          'bagunna, nuvvu em chestunnav ipudu?',
-        ],
+      night: {
+        stranger: `hey ${name} ${cute}, inka melkone unnava?`,
+        close_friend: `${cute} ${name}, inka padukoleda enti 😂`,
+        crush: `${cute} ${name}, nidra ravatleda?`,
+        girlfriend: `hey ${cute}, dinner ayinda? day ela vellindi?`,
       },
     };
-    return openings[params.relationshipMode];
+
+    const ideasByPart: Record<DayPart, string[]> = {
+      morning: ['ippude lecha, coffee tagutunna', 'morning! konchem busy day', 'bagunna, nuvvu em chestunnav?'],
+      afternoon: ['lunch ayindi, konchem sleepy ga undi', 'work lo unna konchem break', 'nuvvu tinnava?'],
+      evening: ['day okay le, ipudu chill', 'just chai tagutunna', 'konchem tired, nuvvu cheppu?'],
+      night: ['inka nidra raledu', 'dinner ayindi, just scrolling', 'day busy ga undi, nuvvu?'],
+    };
+
+    return {
+      bubbles: [timeGreeting[part][params.relationshipMode]],
+      replyIdeas: ideasByPart[part],
+    };
   }
 
   if (lang === 'hinglish') {
+    const greetingByPart: Record<DayPart, string> = {
+      morning: `good morning ${name} ${cute}, uth gaye ya abhi bhi neend mein ho?`,
+      afternoon: `hey ${name} ${cute}, lunch hua ya busy chal rahe ho?`,
+      evening: `hey ${name} ${cute}, aaj ka din kaisa gaya?`,
+      night: `hey ${name} ${cute}, abhi tak jaag rahe ho?`,
+    };
     return {
-      bubbles: [
-        `hey ${name} ${cute}, abhi tak jaag rahe ho?`,
-        `aaj raat kuch zyada hi shant lag rahi hai... main bas chai banake music sun raha tha aur socha text kar lu. aaj ka din kaisa nikla?`,
-      ],
-      replyIdeas: [
-        'haan bas neend nahi aa rahi',
-        'din thoda tiring tha yaar, tum batao?',
-        'bas music sun raha tha chill karke',
-      ],
+      bubbles: [greetingByPart[part]],
+      replyIdeas:
+        part === 'morning'
+          ? ['abhi utha hu, chai pee raha hu', 'morning! tum kaise ho?', 'thoda busy din hai aaj']
+          : part === 'afternoon'
+            ? ['haan lunch ho gaya', 'bas thoda break liya hai', 'tum kya kar rahe ho?']
+            : part === 'evening'
+              ? ['din theek tha, ab chill', 'chai pee raha hu bas', 'thoda tired hu yaar']
+              : ['haan neend nahi aa rahi', 'bas music sun raha hu', 'tumhara din kaisa tha?'],
     };
   }
 
   if (lang === 'tanglish') {
+    const greetingByPart: Record<DayPart, string> = {
+      morning: `good morning ${name} ${cute}, coffee aacha?`,
+      afternoon: `hey ${name} ${cute}, lunch saaptiya?`,
+      evening: `hey ${name} ${cute}, innaiku day epdi pochu?`,
+      night: `hey ${name} ${cute}, intha neram thoongalaya?`,
+    };
     return {
-      bubbles: [
-        `hey ${name} ${cute}, intha neram varaikkum thoongalaya?`,
-        `romba calm-a irukku tonight, naan tea potutu summa chill panren. innaiku day epdi pochu, full hectic-a illa chill-a?`,
-      ],
-      replyIdeas: [
-        'aama thookam varala, konjam tired-a irukku',
-        'enna panra neenga? saaptiya?',
-        'normal day dhaan, music ketutu irukken',
-      ],
+      bubbles: [greetingByPart[part]],
+      replyIdeas:
+        part === 'morning'
+          ? ['ippo dhaan ezhunthen', 'coffee kudichuten, nee?', 'konjam busy morning']
+          : part === 'afternoon'
+            ? ['saapten, nee saaptiya?', 'work break la irukken', 'konjam sleepy-a irukku']
+            : part === 'evening'
+              ? ['nalla pochu, ippo chill', 'tea kudichitu irukken', 'konjam tired da']
+              : ['thookam varala', 'music ketutu irukken', 'normal day dhaan'],
     };
   }
 
-  const enOpenings: Record<RelationshipMode, OfflineReplyResult> = {
-    stranger: {
-      bubbles: [
-        `hey ${name}, still up this late? it's weirdly peaceful out tonight—just made myself some tea and gave up on sleeping early. how did today treat you?`,
-      ],
-      replyIdeas: [
-        'yeah, cant really sleep yet',
-        'pretty long day honestly, how about you?',
-        'just listening to music and unwinding',
-      ],
+  const enByPart: Record<DayPart, Record<RelationshipMode, string>> = {
+    morning: {
+      stranger: `morning ${name}, how's your day starting off?`,
+      close_friend: `morning ${name}! actually awake or still half asleep?`,
+      crush: `good morning ${name} :) got your coffee yet?`,
+      girlfriend: `good morning ${cute} ☀️ did you sleep okay?`,
     },
-    close_friend: {
-      bubbles: [
-        `hey ${name} 👀`,
-        `don't tell me your sleep schedule is wrecked again lol. i tried watching a show for 15 minutes and gave up immediately`,
-        `alright spill it—anything good happen today or was it a total blur?`,
-      ],
-      replyIdeas: [
-        'honestly super tired today',
-        'pretty chill, just bored right now',
-        'haha what show were you watching?',
-      ],
+    afternoon: {
+      stranger: `hey ${name}, how's your afternoon going?`,
+      close_friend: `hey ${name}, surviving the day so far?`,
+      crush: `hey ${name} :) taking a quick break?`,
+      girlfriend: `hey ${cute}, did you have lunch yet?`,
     },
-    crush: {
-      bubbles: [
-        `hey ${name} :)`,
-        `not gonna lie, the night felt kinda quiet and i was hoping you'd still be awake. how are you holding up tonight?`,
-      ],
-      replyIdeas: [
-        'hey, glad you texted honestly',
-        'pretty good, just winding down now',
-        'a bit tired, how was your evening?',
-      ],
+    evening: {
+      stranger: `hey ${name}, how did today treat you?`,
+      close_friend: `hey ${name}, finally done with the day?`,
+      crush: `hey ${name} :) how was your day?`,
+      girlfriend: `hey ${cute}, how's your evening looking?`,
     },
-    girlfriend: {
-      bubbles: [
-        `hey ${cute} 🌙`,
-        `first things first—did you actually eat a proper meal today or just run on coffee and vibes?`,
-        `come unwind for a bit, i missed hearing about your day.`,
-      ],
-      replyIdeas: [
-        'i did, mostly just tired now',
-        'long day, nice to just talk to you',
-        'doing okay, how was your evening?',
-      ],
+    night: {
+      stranger: `hey ${name}, still up?`,
+      close_friend: `hey ${name}, sleep schedule wrecked again? 😂`,
+      crush: `hey ${name} :) still awake?`,
+      girlfriend: `hey ${cute}, finally unwinding for the night?`,
     },
   };
-  return enOpenings[params.relationshipMode];
+
+  const enIdeas: Record<DayPart, string[]> = {
+    morning: ['just woke up honestly', 'coffee in hand, readyish', 'pretty chill morning so far'],
+    afternoon: ['just had lunch, kinda sleepy', 'taking a quick break', 'pretty busy, how about you?'],
+    evening: ['long day, finally relaxing', 'not bad honestly, you?', 'just grabbing tea'],
+    night: ['yeah cant sleep yet', 'just scrolling and chilling', 'pretty tired, how about you?'],
+  };
+
+  return {
+    bubbles: [enByPart[part][params.relationshipMode]],
+    replyIdeas: enIdeas[part],
+  };
 }
 
 export function generateOfflineReply(params: {
@@ -234,21 +243,52 @@ export function generateOfflineReply(params: {
   const cute = getCuteWord(params.relationshipMode, lang);
   const msg = params.userMessage.toLowerCase().trim();
   const turn = params.conversationTurns;
+  const timeCtx = getClientTimeContext();
+  const part = timeCtx.timeOfDay;
   const isPlayful = params.personalityFlavor === 'playful_witty';
-  const isCalm = params.personalityFlavor === 'calm_soft';
 
-  const isGreeting = /^(hi+|hey+|hello+|hlo|yo|namaste|sup|good\s*(night|evening|morning))(\b|!|\.)/i.test(msg);
+  const isTimeAsk = /(what time|what's the time|whats the time|current time|time enta|time enti|entha time|what date|today's date|todays date|what day is it|eroju date|eroju em day)/.test(
+    msg,
+  );
+  const isGreeting = /^(hi+|hey+|hello+|hlo|yo|namaste|sup|gm|gn|good\s*(night|evening|morning|afternoon))(\b|!|\.)/i.test(
+    msg,
+  );
   const isTired = /(tired|sleep|sleepy|exhausted|nidra|paduk|neend|thookam|drained|long day)/.test(msg);
-  const isStressed = /(stress|sad|anxious|worried|lonely|depressed|bad day|tension|overthink|upset|hurt|low|crying|alone|scared|nervous)/.test(msg);
-  const isFood = /(eat|ate|food|dinner|lunch|hungry|coffee|tea|chai|tinnava|tinna|biryani|khana|saaptiya|maggi|pizza|snacks)/.test(msg);
-  const isWorkStudy = /(work|office|job|study|exam|college|project|coding|class|meeting|interview|boss|deadline|assignment)/.test(msg);
-  const isMedia = /(music|song|movie|series|netflix|game|gaming|cricket|anime|youtube|reading|book|spotify)/.test(msg);
-  const isAskingAboutMe = /(how are you|what about you|wbu|hbu|nuvvu|em chestunnav|ela unnav|tum kaise|enna panra|your day|your evening|who are you)/.test(msg);
-  const isSweet = /(miss|love|cute|sweet|nice talking|thank|glad|like you|smile|happy|better|comfort)/.test(msg);
-  const isShortReply = msg.length <= 16 && !msg.includes('?');
+  const isStressed = /(stress|sad|anxious|worried|lonely|depressed|bad day|tension|overthink|upset|hurt|low|crying|alone|scared|nervous)/.test(
+    msg,
+  );
+  const isFood = /(eat|ate|food|dinner|lunch|breakfast|tiffin|hungry|coffee|tea|chai|tinnava|tinna|biryani|khana|saaptiya|maggi|pizza|snacks)/.test(
+    msg,
+  );
+  const isWorkStudy = /(work|office|job|study|exam|college|project|coding|class|meeting|interview|boss|deadline|assignment)/.test(
+    msg,
+  );
+  const isMedia = /(music|song|movie|series|netflix|game|gaming|cricket|anime|youtube|reading|book|spotify)/.test(
+    msg,
+  );
+  const isAskingAboutMe = /(how are you|what about you|wbu|hbu|nuvvu|em chestunnav|ela unnav|tum kaise|enna panra|your day|who are you)/.test(
+    msg,
+  );
+  const isSweet = /(miss|love|cute|sweet|nice talking|thank|glad|like you|smile|happy|better|comfort)/.test(
+    msg,
+  );
+
+  // Direct accurate local date/time answer
+  if (isTimeAsk) {
+    if (lang === 'tenglish') {
+      return {
+        bubbles: [`ipudu ${timeCtx.timeLabel} ayindi ${cute}, eroju ${timeCtx.dateLabel}`],
+        replyIdeas: ['oh okay thanks!', 'time fast ga vellipotundi', 'nuvvu em chestunnav ipudu?'],
+      };
+    }
+    return {
+      bubbles: [`it's ${timeCtx.timeLabel} right now — ${timeCtx.dateLabel}`],
+      replyIdeas: ['time is flying today', 'thanks!', 'what are you up to right now?'],
+    };
+  }
 
   const memoryHint =
-    params.memories.length > 0 && turn % 4 === 0
+    params.memories.length > 0 && turn % 5 === 0
       ? params.memories[turn % params.memories.length].content
       : null;
 
@@ -257,27 +297,12 @@ export function generateOfflineReply(params: {
       return pick(
         [
           {
-            bubbles: [
-              `hey ${cute}, konchem aagu...`,
-              `oka sari deep breath teesko. anni oke sari mind lo tirugutunte chala heavy ga anipistundi, i totally get that. nenu ekkadiki vellatledu, ikkade unna vinataniki—em jarigindo slow ga cheppu, oka sentence aina sare parvaledu.`,
-            ],
-            replyIdeas: [
-              'konchem overthinking ayipotundi eroju',
-              'thank you, ila matladithe konchem light ga undi',
-              'just work and personal stuff mix ayindi',
-            ],
+            bubbles: [`hey ${cute}, em jarigindi? cheppu nenu vintunna`],
+            replyIdeas: ['konchem overthinking eroju', 'work stress anthe', 'just low ga undi'],
           },
           {
-            bubbles: [
-              `abbah ${cute}, inni rojulu lopala pettukuni untav anukunta...`,
-              `chudu, nuvvu eppudu strong ga act cheyalsina avasaram ledu ikkada. bad day vachinappudu bad ga feel avvadam completely okay`,
-              `naku cheppalani unna antha vent chesey, judge chese vallu evaru leru ikkada`,
-            ],
-            replyIdeas: [
-              'nijanga relief ga undi idi vinadaniki',
-              'konchem lonely ga anipinchindi eroju',
-              'sarle konchem sepu vere topic matladukundam',
-            ],
+            bubbles: [`abba tension padaku ${cute}, slow ga cheppu em ayindo`],
+            replyIdeas: ['okati kaadu chala unnay', 'just vent cheyali anipinchindi', 'ipudu konchem better'],
           },
         ],
         turn,
@@ -285,60 +310,27 @@ export function generateOfflineReply(params: {
     }
 
     if (isTired) {
-      return pick(
-        [
-          {
-            bubbles: [
-              `abbah full drain ayipoyav anukunta ${cute}—voice/text lo ne telustundi. phone brightness tagginchi, water tagi cozy ga paduko. nidra vache varaku calm ga chat cheddam, no pressure to type big replies.`,
-            ],
-            replyIdeas: [
-              'mind inka silent avvatledu',
-              'konchem sepu matladi padukunta',
-              'avunu chala hectic ga undi week antha',
-            ],
-          },
-          {
-            bubbles: [
-              `same feeling honestly ${cute}`,
-              `konni rojulu body tired ga untundi kani brain matram 2 AM ki anni random thoughts play chestundi haha`,
-              isCalm
-                ? `relax avvu, slow ga matladukundam... repu morning early ga levala?`
-                : `repu early morning emaina unda leda late ga levocha?`,
-            ],
-            replyIdeas: [
-              'haha exact ga ade jarugutundi',
-              'repu early morning levali unfortunately',
-              'repu chill day le, late ga levochu',
-            ],
-          },
-        ],
-        turn,
-      );
+      const tiredReply =
+        part === 'night'
+          ? `full tired ayipoyav anukunta ${cute}, phone petti konchem rest teesko`
+          : `abba full drain ayipoyav ga ${cute}, konchem break teesko 10 mins`;
+      return {
+        bubbles: [tiredReply],
+        replyIdeas: ['avunu konchem rest kavali', 'coffee tagutha ipudu', 'konchem sepu matladam'],
+      };
     }
 
     if (isFood) {
+      const meal = getDayPartMealTenglish(part);
       return pick(
         [
           {
-            bubbles: [
-              `haha ${cute} ipudu food gurinchi matladithe naaku malli aakali vestundi 😂`,
-              `nijanga midnight 12 tarvata maggi or biryani aalochana vasthe control cheskovadam impossible. nenu ippude light ga dinner chesi tea pettukuna—nee all-time comfort food enti mood off unnappudu?`,
-            ],
-            replyIdeas: [
-              'biryani anytime without doubt haha',
-              'hot chai or filter coffee chalu',
-              'ipudu aakali ledu le, just relaxing',
-            ],
+            bubbles: [`haha ipudu ${meal} gurinchi cheppi aakali veyinchav ${cute} 😂`],
+            replyIdeas: ['biryani kavali ipudu', 'just coffee chalu', 'nuvvu tinnava?'],
           },
           {
-            bubbles: [
-              `abba proper ga tinadam marchipoku ${cute}! busy ga unna sare food skip cheyakudadu, tarvata mood inka low avtundi.`,
-            ],
-            replyIdeas: [
-              'haha sare boss, pakka tinta',
-              'tinesa le already, nuvvu tinnava?',
-              'repu manchi food order chesta',
-            ],
+            bubbles: [`proper ga tinu ${cute}, ${meal} skip cheyaku`],
+            replyIdeas: ['tinna le already', 'ipude order pedutunna', 'haha sare boss'],
           },
         ],
         turn,
@@ -349,27 +341,12 @@ export function generateOfflineReply(params: {
       return pick(
         [
           {
-            bubbles: [
-              `abba chala effort pedutunnav ${cute}, honestly respect for how seriously you take things.`,
-              `kani okati cheppana? night time lo kuda work/study gurinchi tension padithe next day ki energy migaladu. ipudu konchem switch off ayipoyi nee mind ki break ivvu—repu fresh ga chuskovachu.`,
-            ],
-            replyIdeas: [
-              'konchem break kavali nijanga',
-              'repu deadline undi kani ipudu chill avtunna',
-              'thanks ra, idi vinali anipinchindi',
-            ],
+            bubbles: [`uff full busy ga unnava ${cute}? konchem break teesko madhyalo`],
+            replyIdeas: ['avunu deadline undi', 'ipude small break teeskunna', 'konchem bore kodutundi'],
           },
           {
-            bubbles: [
-              `ugh i feel that ${cute}`,
-              `deadlines and routine stuff konni sarlu full overwhelming ga untayi. okate sari antha solve cheyakkarledu, step by step chusko`,
-              `btw adi pakkana pedithe—ee week lo neeku genuine ga nachina oka small moment enti?`,
-            ],
-            replyIdeas: [
-              'friends tho oka coffee break bagunde',
-              'em ledu ipudu ee quiet chat ye best',
-              'evening weather chala bagunde',
-            ],
+            bubbles: [`nice ra, slow ga finish chesey... ekkuva stress teeskovaddu`],
+            replyIdeas: ['trying my best', 'thanks!', 'nuvvu em chestunnav?'],
           },
         ],
         turn,
@@ -377,155 +354,66 @@ export function generateOfflineReply(params: {
     }
 
     if (isMedia) {
-      return pick(
-        [
-          {
-            bubbles: [
-              `ohhh love that vibe ${cute}!`,
-              isPlayful
-                ? `late night headphones pettukoni vibe avvadam next level peace untundi. okati cheppu—oka song or movie recommend chey naaku, nenu pakka check chesta. nee taste test cheddam haha`
-                : `late night lo manchi music or movie unte vere world lo unnatlu untundi. em song or show nadustundi ipudu?`,
-            ],
-            replyIdeas: [
-              'telugu melody songs vintunna',
-              'oka manchi thriller movie chustunna',
-              'nee favorite songs enti?',
-            ],
-          },
+      return {
+        bubbles: [
+          isPlayful
+            ? `ohh nice taste ${cute}, em song or movie adi?`
+            : `nice vibe ${cute}, em chustunnav/vintunnav ipudu?`,
         ],
-        turn,
-      );
+        replyIdeas: ['telugu melody songs', 'oka thriller movie', 'nee favorite enti?'],
+      };
     }
 
     if (isAskingAboutMe) {
-      return pick(
-        [
-          {
-            bubbles: [
-              `nenu chala bagunna ${cute} :) evening konchem slow ga gadichindi, konchem walk ki velli vachi warm tea cheskuna. ipudu window pakkana kurchoni cool breeze enjoy chestu neetho chat chestunna—honestly day lo best part ide.`,
-            ],
-            replyIdeas: [
-              'aww same here, chala peaceful ga undi',
-              'nice! walk ki velladam super idea',
-              'em plans pettukunnav weekend ki?',
-            ],
-          },
-          {
-            bubbles: [
-              `just chilling ${cute}!`,
-              `oka playlist loop lo play avtundi, lights dim chesi lazy ga couch lo padukunna. neetho matladutunte time eppudu ayipotundo kuda teliyatledu honestly.`,
-            ],
-            replyIdeas: [
-              'same ra, time teliyatledu',
-              'em playlist adi?',
-              'konchem sepu matladi sleep veseddam',
-            ],
-          },
-        ],
-        turn,
-      );
+      const activityByPart: Record<DayPart, string> = {
+        morning: `bagunna ${cute}, just coffee tagutu day start chestunna. nuvvu?`,
+        afternoon: `bagunna ${cute}, lunch ayyaka konchem chill avtunna. nuvvu?`,
+        evening: `bagunna ${cute}, evening chai tagutu music vintunna. nee day ela ayindi?`,
+        night: `bagunna ${cute}, lights dim chesi music vintunna. nuvvu?`,
+      };
+      return {
+        bubbles: [activityByPart[part]],
+        replyIdeas: ['nenu kuda chill', 'konchem busy ga undi', 'same vibe haha'],
+      };
     }
 
     if (isSweet) {
-      return pick(
-        [
-          {
-            bubbles: [
-              `aww ${cute} :)`,
-              `nijanga cheppalante ala honest ga matladadam chala rare ee rojullo. nuvvu overthink cheyakunda natural ga unappudu chala easy ga connect avtundi.`,
-            ],
-            replyIdeas: [
-              'that actually makes me feel really good',
-              'nuvvu kuda chala comfortable ga unchutav',
-              'haha sare mari inkenti sangathulu?',
-            ],
-          },
-        ],
-        turn,
-      );
+      return {
+        bubbles: [`aww ${cute} :) nuvvu kuda chala sweet ga matladatav`],
+        replyIdeas: ['haha thanks!', 'nijanga comfortable ga undi', 'inkenti sangathulu?'],
+      };
     }
 
     if (isGreeting) {
-      return pick(
-        [
-          {
-            bubbles: [`hey ${params.userName} ${cute}! bagunnava? eroju mood ela undi—chill ga leda konchem tired aa?`],
-            replyIdeas: [
-              'bagunna! konchem chill day eroju',
-              'konchem tired le, nuvvu ela unnav?',
-              'just bored ayi text chesa',
-            ],
-          },
-        ],
-        turn,
-      );
-    }
-
-    if (isShortReply) {
-      return pick(
-        [
-          {
-            bubbles: [
-              `haha ${cute} short and sweet aa?`,
-              `parvaledu le, naku kuda konni sarlu pedda messages type cheyali anipinchadu. just chill ga undam—eroju mind lo ekkuva run avtunna thought enti?`,
-            ],
-            replyIdeas: [
-              'em ledu just random things',
-              'konchem silent mood lo unna anthe',
-              'nuvvu edo okati interesting cheppu',
-            ],
-          },
-          {
-            bubbles: [
-              `hmm okay ${cute}, i see how it is haha. sare nene topic start chesta—repu morning lechaka neeku zero responsibilities unte, full day em chestav?`,
-            ],
-            replyIdeas: [
-              'long drive and good food!',
-              'afternoon varaku full sleep haha',
-              'music, movies, and zero phone calls',
-            ],
-          },
-        ],
-        turn,
-      );
+      const hiByPart: Record<DayPart, string> = {
+        morning: `morning ${cute}! day ela start ayindi?`,
+        afternoon: `hey ${cute}, afternoon ela nadustundi?`,
+        evening: `hey ${cute}, evening ela undi?`,
+        night: `hey ${cute}, inka awake aa?`,
+      };
+      return {
+        bubbles: [hiByPart[part]],
+        replyIdeas: ['bagunde le', 'konchem tired', 'nuvvu em chestunnav?'],
+      };
     }
 
     return pick(
       [
         {
           bubbles: [
-            `hmm nijanga point undi ${cute}, alaa anipinchadam chala genuine. chala mandi bayataki chepparu kani andariki okkosari same feeling vastundi.`,
             memoryHint
-              ? `btw monna "${memoryHint}" gurinchi cheppav kada—adi ela nadustundi ipudu?`
-              : `tarvata em anipinchindi neeku? complete story cheppu, nenu interest ga vintunna.`,
+              ? `haha avunu ${cute}. btw "${memoryHint}" ela nadustundi ipudu?`
+              : `haha nijanga ${cute}? tarvata em ayindi?`,
           ],
-          replyIdeas: [
-            'inka konchem alochistunna dani gurinchi',
-            'haha avunu, chala funny ga anipinchindi',
-            'sarle adi pakkana pedithe, nuvvu cheppu',
-          ],
+          replyIdeas: ['pedda twist em ledu le', 'chepta aagu', 'nuvvu cheppu'],
         },
         {
-          bubbles: [
-            `wait seriously??`,
-            `haha ${cute}, nuvvu cheppe way chala real ga untundi telusa. no filter, just straight from the heart—adi naku chala istam.`,
-            `inkem jarigindi tarvata?`,
-          ],
-          replyIdeas: [
-            'haha thanks ra!',
-            'tarvata pedda twist em ledu le',
-            'nuvvu kuda cheppu nee day ela undi',
-          ],
+          bubbles: [`wait seriously? 😂`, `cheppu full story`],
+          replyIdeas: ['avunu nijanga haha', 'em ledu chinna matter', 'haha lite teesko'],
         },
         {
-          bubbles: [
-            `honestly i love how you think about things ${cute}. eppudu rush lekunda, calm ga nee perspective cheptav—it actually makes late-night conversations feel way more meaningful.`,
-          ],
-          replyIdeas: [
-            'aww thanks, nuvvu kuda easy ga vinatav',
-            'late night lo matladithe thoughts clear avtayi',
-            'repu plans emaina unnaya?',
-          ],
+          bubbles: [`hmm true ${cute}, naku kuda alane anipistundi okkosari`],
+          replyIdeas: ['kadaa!', 'sarle inkenti?', 'nuvvu em chestunnav?'],
         },
       ],
       turn,
@@ -535,40 +423,19 @@ export function generateOfflineReply(params: {
   if (lang === 'hinglish') {
     if (isStressed) {
       return {
-        bubbles: [
-          `hey ${cute}, ruk ja ek second...`,
-          `sab kuch akele dimaag mein rakhne ki zaroorat nahi hai. kabhi kabhi din sach mein heavy lagta hai aur wo bilkul normal hai. main yahin hu aaram se sunne ke liye—jo bhi chal raha hai, bina soche bol de.`,
-        ],
-        replyIdeas: [
-          'bas thoda overthinking ho rahi thi',
-          'baat karke sach mein halka lag raha hai',
-          'aaj ka din thoda tough tha yaar',
-        ],
+        bubbles: [`hey ${cute}, kya hua? aaram se batao, main sun raha hu`],
+        replyIdeas: ['bas thoda overthinking', 'din thoda heavy tha', 'abhi better lag raha hai'],
       };
     }
     return pick(
       [
         {
-          bubbles: [
-            `sahi kaha ${cute}, mujhe bhi kayi baar bilkul aisa hi lagta hai. log zyada bolte nahi hain, par raat ko sab cheezein thodi zyada clear lagti hain. tum batao, abhi mood kaisa hai?`,
-          ],
-          replyIdeas: [
-            'abhi kaafi better lag raha hai',
-            'bas music sun raha hu chill karke',
-            'tumhara din kaisa gaya?',
-          ],
+          bubbles: [`haha sahi mein ${cute}? phir kya hua?`],
+          replyIdeas: ['bas normal scene', 'bataata hu ruko', 'tum batao apna'],
         },
         {
-          bubbles: [
-            `haha wait seriously?`,
-            `tumhare saath baat karke time ka pata hi nahi chalta ${cute}. bilkul natural vibe hai, zero awkwardness.`,
-            `waise kal ka kya plan hai—busy day ya thoda aaram?`,
-          ],
-          replyIdeas: [
-            'kal thoda busy hai yaar',
-            'kal bas chill karne ka plan hai',
-            'haha tum batao apna plan',
-          ],
+          bubbles: [`haan yaar ${cute}, bilkul relatable hai ye`],
+          replyIdeas: ['hai na!', 'aur kya chal raha hai?', 'bas chill kar raha hu'],
         },
       ],
       turn,
@@ -578,71 +445,36 @@ export function generateOfflineReply(params: {
   if (lang === 'tanglish') {
     if (isStressed) {
       return {
-        bubbles: [
-          `hey ${cute}, romba yosikkadha...`,
-          `ellame ore time-la thalaiyila pottu stress aagadha. naan inga dhaan irukken, porumaiya ketpen—enna aachu nu free-a sollu, no judgment at all.`,
-        ],
-        replyIdeas: [
-          'konjam overthinking aayiduchu innaiku',
-          'pesunathum konjam light-a irukku',
-          'work romba hectic-a irundhuchu',
-        ],
+        bubbles: [`hey ${cute}, enna aachu? free-a sollu, naan kekkuren`],
+        replyIdeas: ['konjam stress innaiku', 'overthinking da', 'ippo konjam paravala'],
       };
     }
     return pick(
       [
         {
-          bubbles: [
-            `haha seri ${cute}, nee solradhu romba relatable-a irukku! neraiya peru veliya solla maatanga aana ellarukkum ipdi dhaan feel aagum. ippo konjam relax aayitiya?`,
-          ],
-          replyIdeas: [
-            'aama ippo better-a irukku',
-            'music ketutu irukken, nee enna panra?',
-            'weekend plans pathi yosikren',
-          ],
+          bubbles: [`wait nijamava ${cute}? 😂 apram enna aachu?`],
+          replyIdeas: ['perusa onnum illa', 'solren iru', 'nee enna panra?'],
         },
         {
-          bubbles: [
-            `wait nijamava? 😂`,
-            `un kooda pesumbodhu time porathe theriyala ${cute}. romba easy-going-a irukku.`,
-          ],
-          replyIdeas: [
-            'haha same here!',
-            'innaiku un day epdi pochu?',
-            'vera enna special?',
-          ],
+          bubbles: [`haha seri ${cute}, romba relatable-a irukku`],
+          replyIdeas: ['aama la!', 'vera enna special?', 'summa chill panren'],
         },
       ],
       turn,
     );
   }
 
-  // English — varied, natural, emotionally grounded responses (1 to 3 bubbles, never rigid 2-sentence template)
+  // English — crisp, natural, time-aware, mostly 1 single short bubble
   if (isStressed) {
     return pick(
       [
         {
-          bubbles: [
-            `hey ${cute}, pause for a second and take one slow breath.`,
-            `carrying all of that in your head by yourself gets exhausting really fast, and you don't have to act like everything's fine here. tell me what's been weighing on you—even if it comes out messy, i'm right here listening.`,
-          ],
-          replyIdeas: [
-            'just been overthinking a lot lately',
-            'honestly feels lighter just typing it out',
-            'had a pretty rough day and needed to vent',
-          ],
+          bubbles: [`hey ${cute}, what happened? I'm listening`],
+          replyIdeas: ['just overthinking a bit', 'rough day honestly', 'needed to vent'],
         },
         {
-          bubbles: [
-            `i'm really glad you told me instead of just sitting with it alone ${cute}.`,
-            `some days genuinely hit harder than they have any right to, and it's completely okay to feel low when that happens`,
-            `do you want to talk through it, or would you rather I distract you with something totally random?`,
-          ],
-          replyIdeas: [
-            'let me vent for a minute honestly',
-            'distract me with something random please',
-            'just having someone listen helps a lot',
-          ],
+          bubbles: [`ugh that sounds heavy. wanna talk through it or get distracted?`],
+          replyIdeas: ['let me vent a sec', 'distract me please', 'feeling a bit better already'],
         },
       ],
       turn,
@@ -650,199 +482,88 @@ export function generateOfflineReply(params: {
   }
 
   if (isTired) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `sounds like today completely drained your battery ${cute}. honestly dim your screen, grab a sip of water, and just lean back—we can keep things super low-effort until sleep finally shows up.`,
-          ],
-          replyIdeas: [
-            'my mind is still a bit noisy honestly',
-            'starting to wind down now',
-            'just want a quiet chat before sleeping',
-          ],
-        },
-        {
-          bubbles: [
-            `ugh i know that exact feeling`,
-            `your body is begging for sleep and meanwhile your brain decides 1 AM is the perfect time to replay random thoughts from 2019 haha`,
-            `do you have an early morning tomorrow or can you actually sleep in?`,
-          ],
-          replyIdeas: [
-            'haha literally what is happening right now',
-            'early morning unfortunately',
-            'luckily i can sleep in a bit',
-          ],
-        },
-      ],
-      turn,
-    );
-  }
-
-  if (isFood) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `okay why did you have to bring up food this late, now i'm hungry too 😂`,
-            `there is something genuinely undefeated about midnight snacks when the whole world is asleep. i just had warm tea earlier—what's your ultimate comfort meal after a long day?`,
-          ],
-          replyIdeas: [
-            'definitely hot noodles or spicy food',
-            'just good coffee or tea honestly',
-            'pizza or biryani anytime haha',
-          ],
-        },
-      ],
-      turn,
-    );
-  }
-
-  if (isWorkStudy) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `you've been putting in way more quiet effort than you probably give yourself credit for, ${params.userName}.`,
-            `still, try to clock out mentally for tonight—staring at the same problem at midnight rarely helps, and your brain deserves a real breather. what usually helps you actually switch off?`,
-          ],
-          replyIdeas: [
-            'putting on headphones and zoning out',
-            'talking to someone chill like this',
-            'watching a show or playing a game',
-          ],
-        },
-      ],
-      turn,
-    );
-  }
-
-  if (isMedia) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `oh i love that vibe for a late night`,
-            isPlayful
-              ? `alright put me on—what's one track, movie, or show you could replay forever and never get bored of? i promise not to judge (much) haha`
-              : `there's something really grounding about getting lost in good music or a story when the night slows down. what kind of mood are you in with it tonight?`,
-          ],
-          replyIdeas: [
-            'something chill and slow tonight',
-            'mostly nostalgia playlists honestly',
-            'what do you usually listen to?',
-          ],
-        },
-      ],
-      turn,
-    );
-  }
-
-  if (isAskingAboutMe) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `i'm doing pretty great honestly ${cute} :) had a slow evening, threw on a cozy playlist, and just curled up enjoying the quiet. talking with you definitely makes the night feel warmer than scrolling aimlessly.`,
-          ],
-          replyIdeas: [
-            'honestly same, way better than scrolling',
-            'what kind of music is on your playlist?',
-            'glad we are talking tonight',
-          ],
-        },
-      ],
-      turn,
-    );
-  }
-
-  if (isSweet) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `aww ${cute}, okay that actually made me smile :)`,
-            `you're genuinely easy to talk to when you don't overthink it—there's something really calm and sincere about the way you say things.`,
-          ],
-          replyIdeas: [
-            'that honestly means a lot to hear',
-            'you make it really easy to open up',
-            'haha alright, what else is on your mind?',
-          ],
-        },
-      ],
-      turn,
-    );
-  }
-
-  if (isGreeting) {
     return {
       bubbles: [
-        `hey ${params.userName} :) good to see you tonight. how's your energy right now—finally winding down or still wide awake?`,
+        part === 'night'
+          ? `sounds like you're running on 5% battery ${cute}, get some rest soon`
+          : `ugh take a quick 10 min breather if you can ${cute}`,
       ],
-      replyIdeas: [
-        'wide awake unfortunately haha',
-        'winding down slowly now',
-        'pretty chill, how about you?',
-      ],
+      replyIdeas: ['definitely need a break', 'grabbing coffee soon', 'just chilling for a bit'],
     };
   }
 
-  if (isShortReply) {
-    return pick(
-      [
-        {
-          bubbles: [
-            `haha keeping it mysterious tonight?`,
-            `totally fair, sometimes you just don't feel like typing an essay. tell you what—if tomorrow had zero obligations and unlimited budget, what's the very first thing you'd do?`,
-          ],
-          replyIdeas: [
-            'sleep in and take a long road trip',
-            'great food, music, and zero notifications',
-            'probably fly somewhere peaceful by the beach',
-          ],
-        },
-      ],
-      turn,
-    );
+  if (isFood) {
+    const meal = getDayPartMealEnglish(part);
+    return {
+      bubbles: [`now you're making me want ${meal} too 😂 what are you having?`],
+      replyIdeas: ['something spicy honestly', 'just coffee/tea', 'havent decided yet'],
+    };
+  }
+
+  if (isWorkStudy) {
+    return {
+      bubbles: [`sounds busy—don't forget to take a breather once in a while ${cute}`],
+      replyIdeas: ['trying to!', 'almost done for now', 'what are you up to?'],
+    };
+  }
+
+  if (isMedia) {
+    return {
+      bubbles: [isPlayful ? `ooh put me on, what are you watching/listening to?` : `nice vibe, what's playing right now?`],
+      replyIdeas: ['chill playlist right now', 'a new show', 'what do you usually like?'],
+    };
+  }
+
+  if (isAskingAboutMe) {
+    const statusByPart: Record<DayPart, string> = {
+      morning: `doing good ${cute}, just easing into the morning with coffee. you?`,
+      afternoon: `pretty chill afternoon so far ${cute}, just taking a little break. you?`,
+      evening: `doing good ${cute}, winding down from the day with some music. how was yours?`,
+      night: `pretty relaxed ${cute}, just chilling with a playlist. you?`,
+    };
+    return {
+      bubbles: [statusByPart[part]],
+      replyIdeas: ['same here honestly', 'pretty busy day', 'just relaxing now'],
+    };
+  }
+
+  if (isSweet) {
+    return {
+      bubbles: [`aww ${cute} :) you actually made me smile`],
+      replyIdeas: ['glad to hear that', 'youre easy to talk to', 'haha anyway whats up?'],
+    };
+  }
+
+  if (isGreeting) {
+    const greetByPart: Record<DayPart, string> = {
+      morning: `morning ${params.userName}! how's the day starting?`,
+      afternoon: `hey ${params.userName}, how's your afternoon going?`,
+      evening: `hey ${params.userName}, how was your day?`,
+      night: `hey ${params.userName}, still up?`,
+    };
+    return {
+      bubbles: [greetByPart[part]],
+      replyIdeas: ['pretty chill so far', 'kinda tired honestly', 'how about you?'],
+    };
   }
 
   return pick(
     [
       {
         bubbles: [
-          `honestly i get that completely ${cute}. people act like you're supposed to have everything figured out all the time, when really most of us are just taking it one day at a time.`,
           memoryHint
-            ? `random thought by the way—how's that thing you mentioned about "${memoryHint}" going lately?`
-            : `keep going though, i actually want to hear the rest of your thoughts on it.`,
+            ? `fair enough ${cute}. btw how's "${memoryHint}" going lately?`
+            : `honestly I get that ${cute}. what happened next?`,
         ],
-        replyIdeas: [
-          'yeah it has been on my mind a bit',
-          'it is going okay, taking it slow',
-          'haha enough about me, how was your evening?',
-        ],
+        replyIdeas: ['not much honestly', 'kinda funny actually', 'what about you?'],
       },
       {
-        bubbles: [
-          `wait really??`,
-          `haha i love that you actually shared that, ${params.userName}. most people keep conversations super surface-level, so it's refreshing when someone just talks like a real human.`,
-          `what happened right after?`,
-        ],
-        replyIdeas: [
-          'nothing too crazy, just laughed it off',
-          'honestly made my whole evening better',
-          'haha what would you have done?',
-        ],
+        bubbles: [`wait really? 😂`, `tell me everything`],
+        replyIdeas: ['haha yeah seriously', 'not too crazy', 'long story haha'],
       },
       {
-        bubbles: [
-          `you know what, i really appreciate how thoughtful you are about things ${cute}. it makes talking late at night feel genuinely comfortable—like we could talk about literally anything or nothing at all and it wouldn't feel awkward.`,
-        ],
-        replyIdeas: [
-          'i feel the exact same way honestly',
-          'that takes a lot of pressure off haha',
-          'tell me something random about your day',
-        ],
+        bubbles: [`haha true, I feel the exact same way sometimes`],
+        replyIdeas: ['right?!', 'anyway what are you up to?', 'glad it is not just me'],
       },
     ],
     turn,
@@ -860,29 +581,29 @@ export function generateOfflineInsights(params: {
   const askedQuestions = userMsgs.filter((m) => m.text.includes('?')).length;
 
   const highlights: string[] = [
-    `You stayed engaged across ${userMsgs.length} replies and kept the conversation moving naturally.`,
-    avgLength >= 28
-      ? 'You shared real context instead of only one-word answers, which gives the other person something warm to respond to.'
-      : 'Your replies were relaxed, concise, and low-pressure—great for keeping late-night texting comfortable.',
+    `You stayed engaged across ${userMsgs.length} replies and kept the conversation flowing naturally.`,
+    avgLength >= 24
+      ? 'You shared genuine context instead of just one-word answers, which makes it easy for the other person to keep talking.'
+      : 'Your replies were relaxed, concise, and natural—great for keeping casual texting effortless.',
   ];
 
   if (askedQuestions > 0) {
     highlights.push(
-      `You turned curiosity back toward the other person (${askedQuestions} question${askedQuestions > 1 ? 's' : ''}), which makes conversations feel genuinely two-sided.`,
+      `You turned curiosity back toward the other person (${askedQuestions} question${askedQuestions > 1 ? 's' : ''}), keeping the chat two-sided.`,
     );
   }
 
   const gentleTips: string[] = [
     askedQuestions === 0
-      ? 'Try adding a tiny casual follow-up question once in a while ("how about you?" or "nuvvu cheppu?")—it effortlessly keeps the ball rolling.'
-      : 'Keep sharing one small real detail from your day alongside your questions; people love picturing your moment.',
-    'You are viewing offline local insights right now—reconnect to the internet anytime for deeper AI reflections.',
+      ? 'Try adding a casual follow-up question once in a while ("how about you?" or "nuvvu cheppu?") to keep things flowing.'
+      : 'Keep sharing one small real detail from your day alongside your questions.',
+    'You are viewing offline local insights right now—reconnect anytime for deeper AI reflections.',
   ];
 
   return {
     highlights: highlights.slice(0, 3),
     gentleTips,
     encouragement:
-      'Showing up consistently and expressing yourself at your own pace is exactly how real social confidence grows.',
+      'Showing up and texting naturally at your own pace is exactly how real social confidence grows.',
   };
 }

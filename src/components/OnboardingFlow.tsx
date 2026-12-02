@@ -163,9 +163,9 @@ export function OnboardingFlow({
                   A quiet place to talk at your own pace.
                 </h1>
                 <p className="text-[15px] leading-relaxed text-[#9A94A6]">
-                  No awkward pressure, no performance, and no audience. Just natural late-night
-                  conversation designed to help you unwind, feel heard, and get comfortable being
-                  yourself.
+                  No awkward pressure, no performance, and no audience. Just natural, real
+                  conversation anytime of day designed to help you relax, feel heard, and get
+                  comfortable being yourself.
                 </p>
               </div>
 
@@ -278,7 +278,7 @@ export function OnboardingFlow({
                   Choose the dynamic
                 </h2>
                 <p className="text-sm text-[#9A94A6]">
-                  Pick what feels most comfortable tonight. You can change this anytime.
+                  Pick what feels most comfortable right now. You can change this anytime.
                 </p>
               </div>
 

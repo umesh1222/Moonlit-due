@@ -23,6 +23,7 @@ import {
 import { CompanionAvatar } from './CompanionAvatar';
 import { ConnectivityBanner } from './ConnectivityBanner';
 import { PWAInstallButton } from './PWAInstallButton';
+import { getConversationHeaderLabel } from '../lib/timeContext';
 
 interface ChatViewProps {
   profile: UserProfile;
@@ -77,10 +78,19 @@ export function ChatView({
   const [draft, setDraft] = useState('');
   const [showIdeasManually, setShowIdeasManually] = useState(true);
   const [offlineHint, setOfflineHint] = useState<string | null>(null);
+  const [headerTimeLabel, setHeaderTimeLabel] = useState<string>(() => getConversationHeaderLabel());
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const theme = RELATIONSHIP_MODES[profile.relationshipMode];
+
+  // Keep the date & time-of-day header fresh if the user stays in chat across time boundaries
+  useEffect(() => {
+    const id = setInterval(() => {
+      setHeaderTimeLabel(getConversationHeaderLabel());
+    }, 60_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Auto-scroll to latest message or typing indicator
   useEffect(() => {
@@ -299,7 +309,7 @@ export function ChatView({
       >
         <div className="text-center pb-3">
           <span className="text-[11px] text-[#9A94A6]/75">
-            Private space · Tonight
+            {headerTimeLabel}
           </span>
         </div>
 

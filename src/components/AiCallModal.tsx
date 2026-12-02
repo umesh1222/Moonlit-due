@@ -24,6 +24,7 @@ import {
   type UserProfile,
 } from '../types';
 import { fetchConversationInsights } from '../lib/api';
+import { getClientTimeContext } from '../lib/timeContext';
 import { CompanionAvatar } from './CompanionAvatar';
 
 interface AiCallModalProps {
@@ -41,10 +42,30 @@ interface TranscriptLine {
   text: string;
 }
 
-function float32ToPcm16Base64(float32: Float32Array): string {
-  const int16 = new Int16Array(float32.length);
-  for (let i = 0; i < float32.length; i++) {
-    const s = Math.max(-1, Math.min(1, float32[i]));
+function downsampleTo16kHz(inputData: Float32Array, inputSampleRate: number): Float32Array {
+  const targetSampleRate = 16000;
+  if (inputSampleRate === targetSampleRate) {
+    return inputData;
+  }
+  const ratio = inputSampleRate / targetSampleRate;
+  const newLength = Math.max(1, Math.round(inputData.length / ratio));
+  const result = new Float32Array(newLength);
+  for (let i = 0; i < newLength; i++) {
+    const srcPos = i * ratio;
+    const idx = Math.floor(srcPos);
+    const frac = srcPos - idx;
+    const s0 = inputData[idx] ?? 0;
+    const s1 = inputData[Math.min(idx + 1, inputData.length - 1)] ?? s0;
+    result[i] = s0 + (s1 - s0) * frac;
+  }
+  return result;
+}
+
+function float32ToPcm16Base64(float32: Float32Array, inputSampleRate = 16000): string {
+  const resampled = downsampleTo16kHz(float32, inputSampleRate);
+  const int16 = new Int16Array(resampled.length);
+  for (let i = 0; i < resampled.length; i++) {
+    const s = Math.max(-1, Math.min(1, resampled[i]));
     int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
   }
   const bytes = new Uint8Array(int16.buffer);
@@ -97,6 +118,7 @@ export function AiCallModal({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [transcripts, setTranscripts] = useState<TranscriptLine[]>([]);
+  const [streamVersion, setStreamVersion] = useState(0);
 
   // Post-call optional confidence reflection
   const [feedbackLoading, setFeedbackLoading] = useState(false);
@@ -118,6 +140,8 @@ export function AiCallModal({
   const isMutedRef = useRef(false);
   const cameraEnabledRef = useRef(initialCallType === 'video');
   const speakingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const phaseRef = useRef<'setup' | 'connecting' | 'live' | 'ended'>('setup');
+  phaseRef.current = phase;
 
   const theme = RELATIONSHIP_MODES[profile.relationshipMode];
 
@@ -221,14 +245,16 @@ export function AiCallModal({
     };
   }, [open, cleanupCallResources]);
 
-  // Attach local video preview whenever video element mounts during live video call
+  // Attach local video preview whenever video element mounts or stream changes
   useEffect(() => {
     const videoEl = videoElRef.current;
     if (videoEl && mediaStreamRef.current && cameraEnabled && (phase === 'live' || phase === 'connecting')) {
-      videoEl.srcObject = mediaStreamRef.current;
+      if (videoEl.srcObject !== mediaStreamRef.current) {
+        videoEl.srcObject = mediaStreamRef.current;
+      }
       void videoEl.play().catch(() => {});
     }
-  }, [phase, cameraEnabled]);
+  }, [phase, cameraEnabled, streamVersion]);
 
   const schedulePcmPlayback = useCallback((base64Audio: string) => {
     const ctx = outputAudioCtxRef.current;
@@ -289,24 +315,59 @@ export function AiCallModal({
       void onUpdateGender(selectedGender).catch(() => {});
     }
 
+    if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+      setErrorMessage('Your browser does not support microphone/camera calls here. Try opening the app in Chrome or Safari over HTTPS.');
+      setPhase('setup');
+      return;
+    }
+
     try {
       const wantsVideo = callType === 'video';
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
-        video: wantsVideo
-          ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
-          : false,
-      });
+      let stream: MediaStream;
+      let activeVideo = wantsVideo;
+
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: wantsVideo
+            ? { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } }
+            : false,
+        });
+      } catch (mediaErr) {
+        // If camera is unavailable/busy during a video call, gracefully fall back to audio-only
+        if (
+          wantsVideo &&
+          mediaErr instanceof DOMException &&
+          (mediaErr.name === 'NotFoundError' ||
+            mediaErr.name === 'OverconstrainedError' ||
+            mediaErr.name === 'NotReadableError')
+        ) {
+          stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            video: false,
+          });
+          activeVideo = false;
+          setCallType('audio');
+          setErrorMessage('Camera was unavailable, so we connected as a voice call instead.');
+        } else {
+          throw mediaErr;
+        }
+      }
 
       mediaStreamRef.current = stream;
-      setCameraEnabled(wantsVideo);
-      cameraEnabledRef.current = wantsVideo;
+      setCameraEnabled(activeVideo);
+      cameraEnabledRef.current = activeVideo;
+      setStreamVersion((v) => v + 1);
 
-      // Dedicated 16kHz input and 24kHz output AudioContexts per Gemini Live API rules
+      // Create input & output AudioContexts inside user click gesture so autoplay never blocks
       const inputCtx = new AudioContext({ sampleRate: 16000 });
       const outputCtx = new AudioContext({ sampleRate: 24000 });
       await inputCtx.resume();
@@ -319,6 +380,8 @@ export function AiCallModal({
       const ws = new WebSocket(`${wsProtocol}//${window.location.host}/ws/ai-call`);
       wsRef.current = ws;
 
+      let receivedError = false;
+
       ws.onopen = () => {
         ws.send(
           JSON.stringify({
@@ -329,7 +392,8 @@ export function AiCallModal({
             relationshipMode: profile.relationshipMode,
             personalityFlavor: profile.personalityFlavor,
             chatLanguage: profile.chatLanguage ?? 'auto',
-            callType,
+            callType: activeVideo ? 'video' : 'audio',
+            clientTime: getClientTimeContext(),
             memories: memories.map((m) => ({ content: m.content, category: m.category })),
           }),
         );
@@ -345,18 +409,20 @@ export function AiCallModal({
 
         if (msg.type === 'ready') {
           setPhase('live');
+          setStreamVersion((v) => v + 1);
+          if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
           timerIntervalRef.current = setInterval(() => {
             setElapsedSeconds((s) => s + 1);
           }, 1000);
 
-          // Start 16kHz mic audio streaming
+          // Start mic audio streaming (automatically resamples to 16kHz if device runs at 44.1/48kHz)
           const source = inputCtx.createMediaStreamSource(stream);
           const processor = inputCtx.createScriptProcessor(4096, 1, 1);
           processorRef.current = processor;
           source.connect(processor);
-          // Connect to destination through muted gain so onaudioprocess fires without local echo
+          // Non-zero tiny gain prevents browsers from optimizing out onaudioprocess while staying silent
           const silentGain = inputCtx.createGain();
-          silentGain.gain.value = 0;
+          silentGain.gain.value = 0.00001;
           processor.connect(silentGain);
           silentGain.connect(inputCtx.destination);
 
@@ -373,11 +439,12 @@ export function AiCallModal({
             const rms = Math.sqrt(sumSq / (channelData.length / 8));
             setMicLevel(Math.min(1, rms * 6));
 
-            const base64 = float32ToPcm16Base64(channelData);
+            const base64 = float32ToPcm16Base64(channelData, inputCtx.sampleRate);
             ws.send(JSON.stringify({ type: 'audio', data: base64 }));
           };
 
           // Stream JPEG video frames at 1 FPS when camera is active
+          if (frameIntervalRef.current) clearInterval(frameIntervalRef.current);
           frameIntervalRef.current = setInterval(() => {
             if (!cameraEnabledRef.current || ws.readyState !== WebSocket.OPEN) return;
             const videoEl = videoElRef.current;
@@ -402,6 +469,9 @@ export function AiCallModal({
         }
 
         if (msg.type === 'audio' && typeof msg.data === 'string') {
+          if (outputCtx.state === 'suspended') {
+            void outputCtx.resume().catch(() => {});
+          }
           schedulePcmPlayback(msg.data);
           return;
         }
@@ -422,6 +492,7 @@ export function AiCallModal({
         }
 
         if (msg.type === 'error' && typeof msg.message === 'string') {
+          receivedError = true;
           setErrorMessage(msg.message);
           cleanupCallResources();
           setPhase('setup');
@@ -429,15 +500,30 @@ export function AiCallModal({
         }
 
         if (msg.type === 'closed') {
+          const wasLive = phaseRef.current === 'live';
           cleanupCallResources();
-          setPhase((prev) => (prev === 'live' ? 'ended' : prev));
+          if (wasLive) {
+            setPhase('ended');
+          } else if (!receivedError) {
+            setErrorMessage('Live voice session closed before connecting. Tap Start to try again.');
+            setPhase('setup');
+          }
         }
       };
 
       ws.onerror = () => {
+        receivedError = true;
         setErrorMessage('Could not connect to live call server. Please try again.');
         cleanupCallResources();
         setPhase('setup');
+      };
+
+      ws.onclose = () => {
+        if (phaseRef.current === 'connecting' && !receivedError) {
+          setErrorMessage('Live call connection closed before starting. Please try again.');
+          cleanupCallResources();
+          setPhase('setup');
+        }
       };
     } catch (err) {
       cleanupCallResources();
@@ -446,6 +532,8 @@ export function AiCallModal({
         setErrorMessage(
           'Microphone or camera permission was blocked. Please allow access in your browser to start the call.',
         );
+      } else if (err instanceof DOMException && err.name === 'NotFoundError') {
+        setErrorMessage('No microphone was found on this device. Connect a mic and try again.');
       } else {
         setErrorMessage(
           err instanceof Error ? err.message : 'Unable to access microphone/camera right now.',
@@ -499,6 +587,7 @@ export function AiCallModal({
         setCallType('video');
         setCameraEnabled(true);
         cameraEnabledRef.current = true;
+        setStreamVersion((v) => v + 1);
       }
     } catch {
       setErrorMessage('Could not turn on camera. Check camera permissions and try again.');

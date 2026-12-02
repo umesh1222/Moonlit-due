@@ -23,6 +23,7 @@ import {
   fetchConversationInsights,
   fetchOpeningMessages,
 } from './lib/api';
+import { getClientTimeContext } from './lib/timeContext';
 import {
   generateOfflineInsights,
   generateOfflineOpening,
@@ -71,15 +72,15 @@ import { AdminDashboard } from './components/AdminDashboard';
 
 function computeTypingDelayMs(text: string, isFirstBubble: boolean): number {
   const length = text.trim().length;
-  // Organic human typing rhythm: snappy for brief reactions, unhurried for fuller messages
-  if (length <= 24) {
-    const base = isFirstBubble ? 850 : 750;
-    return base + Math.floor(Math.random() * 350);
+  // Crisp, natural texting cadence for short human messages
+  if (length <= 28) {
+    const base = isFirstBubble ? 650 : 600;
+    return base + Math.floor(Math.random() * 280);
   }
-  const base = isFirstBubble ? 1200 : 1350;
-  const scaled = Math.min(3200, base + length * 12);
-  const jitter = Math.floor(Math.random() * 250);
-  return Math.min(3300, Math.max(1150, scaled + jitter));
+  const base = isFirstBubble ? 900 : 850;
+  const scaled = Math.min(1850, base + length * 9);
+  const jitter = Math.floor(Math.random() * 220);
+  return Math.min(2000, Math.max(750, scaled + jitter));
 }
 
 function sleep(ms: number): Promise<void> {
@@ -413,6 +414,7 @@ function MoonlitApp() {
                 content: m.content,
                 category: m.category,
               })),
+              clientTime: getClientTimeContext(),
             });
           } catch (err) {
             if (isNetworkFailure(err)) {
@@ -610,6 +612,7 @@ function MoonlitApp() {
                 history: currentHistory,
                 userMessage: text,
                 conversationTurns: nextTurns,
+                clientTime: getClientTimeContext(),
               });
             } catch (err) {
               if (isNetworkFailure(err)) {
