@@ -959,15 +959,77 @@ async function createServer() {
     }
   });
 
+  // Create HTTP server first so both Vite (dev) and /ws/ai-call share port 3000 cleanly
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
   // Mount Vite middleware in development or static dist in production
   const isProd = process.env.NODE_ENV === 'production';
+  const disableHmr = process.env.DISABLE_HMR === 'true';
+
   if (!isProd) {
+    if (disableHmr) {
+      // Serve a clean no-op Vite client when HMR is disabled so CSS updates work
+      // without opening an unused WebSocket or triggering React Refresh preamble checks.
+      const NOOP_VITE_CLIENT = `
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`;
+      app.get('/@vite/client', (_req, res) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(NOOP_VITE_CLIENT);
+      });
+    }
+
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: false,
-        watch: process.env.DISABLE_HMR === 'true' ? null : undefined,
+        hmr: disableHmr
+          ? false
+          : {
+              server,
+              path: '/__vite_hmr',
+            },
+        watch: disableHmr ? null : {},
       },
       appType: 'spa',
     });
@@ -980,18 +1042,6 @@ async function createServer() {
     });
   }
 
-  // Create HTTP server & attach WebSocket bridge for Gemini Live API (/ws/ai-call)
-  const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
-  const idleViteHmrWss = new WebSocketServer({
-    noServer: true,
-    handleProtocols: (protocols) => (protocols.has('vite-hmr') ? 'vite-hmr' : false),
-  });
-
-  idleViteHmrWss.on('connection', (ws) => {
-    safeSendWs(ws, { type: 'connected' });
-  });
-
   server.on('upgrade', (request, socket, head) => {
     try {
       const url = new URL(request.url ?? '/', `http://${request.headers.host ?? 'localhost'}`);
@@ -1002,11 +1052,7 @@ async function createServer() {
         return;
       }
 
-      const proto = String(request.headers['sec-websocket-protocol'] ?? '');
-      if (!isProd && proto.includes('vite-hmr')) {
-        idleViteHmrWss.handleUpgrade(request, socket, head, (ws) => {
-          idleViteHmrWss.emit('connection', ws, request);
-        });
+      if (!isProd && !disableHmr && url.pathname === '/__vite_hmr') {
         return;
       }
 
